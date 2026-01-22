@@ -20,71 +20,81 @@ CORS(app)  # Permitir requisições do frontend
 DB_PATH = 'menino_do_alho.db'
 
 def init_db():
-    """Inicializar banco de dados SQLite"""
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    
-    # Tabela de Clientes
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS clientes (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nome TEXT NOT NULL,
-            razao_social TEXT NOT NULL,
-            cnpj TEXT NOT NULL,
-            cidade TEXT NOT NULL,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-    
-    # Tabela de Produtos (Entradas)
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS produtos (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            tipo TEXT NOT NULL,
-            nacionalidade TEXT NOT NULL,
-            marca TEXT NOT NULL,
-            tamanho TEXT NOT NULL,
-            nome TEXT NOT NULL,
-            preco_custo REAL NOT NULL,
-            quantidade INTEGER NOT NULL,
-            total REAL NOT NULL,
-            data_chegada DATE NOT NULL,
-            caminhoneiro TEXT,
-            fornecedor TEXT NOT NULL,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-        )
-    ''')
-    
-    # Tabela de Vendas
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS vendas (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            cliente_id INTEGER NOT NULL,
-            nf TEXT NOT NULL,
-            produto TEXT NOT NULL,
-            preco_venda REAL NOT NULL,
-            quantidade INTEGER NOT NULL,
-            total_venda REAL NOT NULL,
-            lucro REAL NOT NULL,
-            data DATE NOT NULL,
-            empresa_faturadora TEXT NOT NULL,
-            preco_custo REAL,
-            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (cliente_id) REFERENCES clientes(id)
-        )
-    ''')
-    
-    # Criar índices
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_cliente ON vendas(cliente_id)')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_produto ON vendas(produto)')
-    cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_data ON vendas(data)')
-    
-    conn.commit()
-    conn.close()
-    print("✅ Banco de dados inicializado com sucesso!")
+    """Inicializar banco de dados SQLite - Cria tabelas se não existirem"""
+    try:
+        conn = sqlite3.connect(DB_PATH)
+        cursor = conn.cursor()
+        
+        # Tabela de Clientes
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS clientes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nome TEXT NOT NULL,
+                razao_social TEXT NOT NULL,
+                cnpj TEXT NOT NULL,
+                cidade TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        
+        # Tabela de Produtos (Entradas)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS produtos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                tipo TEXT NOT NULL,
+                nacionalidade TEXT NOT NULL,
+                marca TEXT NOT NULL,
+                tamanho TEXT NOT NULL,
+                nome TEXT NOT NULL,
+                preco_custo REAL NOT NULL,
+                quantidade INTEGER NOT NULL,
+                total REAL NOT NULL,
+                data_chegada DATE NOT NULL,
+                caminhoneiro TEXT,
+                fornecedor TEXT NOT NULL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+        
+        # Tabela de Vendas
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS vendas (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cliente_id INTEGER NOT NULL,
+                nf TEXT NOT NULL,
+                produto TEXT NOT NULL,
+                preco_venda REAL NOT NULL,
+                quantidade INTEGER NOT NULL,
+                total_venda REAL NOT NULL,
+                lucro REAL NOT NULL,
+                data DATE NOT NULL,
+                empresa_faturadora TEXT NOT NULL,
+                preco_custo REAL,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (cliente_id) REFERENCES clientes(id)
+            )
+        ''')
+        
+        # Criar índices
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_cliente ON vendas(cliente_id)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_produto ON vendas(produto)')
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_data ON vendas(data)')
+        
+        conn.commit()
+        conn.close()
+        print("✅ Banco de dados inicializado com sucesso!")
+    except Exception as e:
+        print(f"❌ Erro ao inicializar banco de dados: {e}")
+        raise
+
+# Forçar a criação das tabelas assim que o app é criado
+# Usando app_context() para garantir que esteja no contexto correto do Flask
+with app.app_context():
+    print("🔧 Inicializando banco de dados...")
+    init_db()
 
 def get_db_connection():
     """Obter conexão com o banco de dados"""
@@ -682,12 +692,18 @@ def serve_static(path):
     return send_from_directory('.', path)
 
 # ============================================
-# INICIALIZAÇÃO
+# INICIALIZAÇÃO AUTOMÁTICA
+# ============================================
+
+# A inicialização já foi executada acima usando app.app_context()
+# As tabelas são criadas automaticamente quando o módulo é importado
+
+# ============================================
+# EXECUÇÃO LOCAL (apenas quando rodar diretamente)
 # ============================================
 
 if __name__ == '__main__':
     print("🚀 Iniciando servidor Menino do Alho...")
-    init_db()
     
     # Usar porta do ambiente ou padrão 5001
     port = int(os.environ.get('PORT', 5001))
