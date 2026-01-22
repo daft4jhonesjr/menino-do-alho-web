@@ -1,0 +1,1091 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Menino do Alho - Gestão de Vendas e Estoque</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.2/dist/sql-wasm.js"></script>
+    <!-- Font Awesome para ícones -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- html2pdf.js para geração de PDF -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <!-- Google Fonts - Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --verde-principal: #2d5a27;
+            --verde-hover: #1e3d1a;
+            --verde-claro: #4a7c3a;
+            --fundo-gradiente-inicio: #f8f9fa;
+            --fundo-gradiente-fim: #e9ecef;
+        }
+        
+        * {
+            font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+        
+        body {
+            background: linear-gradient(135deg, var(--fundo-gradiente-inicio) 0%, var(--fundo-gradiente-fim) 100%);
+            min-height: 100vh;
+        }
+        
+        .btn-primary {
+            background-color: var(--verde-principal);
+            color: white;
+            font-weight: 600;
+            padding: 0.5rem 1rem;
+            border-radius: 0.5rem;
+            transition: all 0.3s ease;
+        }
+        .btn-primary:hover {
+            background-color: var(--verde-hover);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(45, 90, 39, 0.3);
+        }
+        .btn-primary:active {
+            transform: translateY(0);
+        }
+        
+        /* Tabelas modernas */
+        .tabela-moderna {
+            width: 100%;
+            text-align: left;
+            border-collapse: collapse;
+        }
+        
+        .tabela-moderna thead th {
+            border-bottom: 1px solid #e5e7eb;
+            font-weight: 600;
+        }
+        
+        .tabela-moderna tbody tr {
+            transition: background-color 0.15s ease;
+            border-bottom: 1px solid #f3f4f6;
+        }
+        
+        .tabela-moderna tbody tr:hover {
+            background-color: #f9fafb;
+        }
+        
+        .tabela-moderna tbody tr:last-child {
+            border-bottom: none;
+        }
+        
+        /* Botões com ícones */
+        .btn-icon {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.3s ease;
+        }
+        
+        .btn-icon:hover {
+            transform: scale(1.05);
+        }
+        
+        /* Cards de destaque do Dashboard */
+        .card-destaque {
+            border-radius: 16px;
+            padding: 24px;
+            transition: all 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .card-destaque::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 4px;
+            background: linear-gradient(90deg, var(--verde-principal), var(--verde-claro));
+        }
+        
+        .card-destaque:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.1);
+        }
+        
+        /* Ícones grandes nos cards */
+        .icon-grande {
+            font-size: 3rem;
+            opacity: 0.8;
+            margin-bottom: 12px;
+        }
+        
+        /* Valores destacados */
+        .valor-destaque {
+            font-weight: 700;
+            letter-spacing: -0.5px;
+        }
+        
+        .lucro-positivo {
+            color: #10b981;
+            font-weight: 600;
+        }
+        
+        .lucro-negativo {
+            color: #ef4444;
+            font-weight: 600;
+        }
+        
+        /* Header moderno */
+        .header-moderno {
+            background: white;
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+            border-bottom: 3px solid var(--verde-principal);
+        }
+        
+        /* Nav moderno */
+        .nav-moderno {
+            background: white;
+            box-shadow: 0 1px 5px rgba(0, 0, 0, 0.05);
+        }
+        
+        .nav-btn-moderno {
+            transition: all 0.3s ease;
+            border-radius: 8px;
+        }
+        
+        .nav-btn-moderno:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+        }
+
+        /* Estilos para o Recibo */
+        .recibo-impressao {
+            max-width: 210mm;
+            min-height: 297mm;
+            margin: 0 auto;
+            padding: 20mm;
+            background: white;
+            font-family: 'Arial', sans-serif;
+            color: #000;
+        }
+
+        .recibo-impressao .cabecalho {
+            text-align: center;
+            border-bottom: 2px solid #000;
+            padding-bottom: 15px;
+            margin-bottom: 20px;
+        }
+
+        .recibo-impressao .cabecalho img {
+            max-width: 200px;
+            height: auto;
+            margin: 0 auto 10px;
+            display: block;
+        }
+
+        @media print {
+            .recibo-impressao .cabecalho img {
+                max-width: 150px;
+            }
+        }
+
+        .recibo-impressao .cabecalho h1 {
+            font-size: 28px;
+            font-weight: bold;
+            margin: 0;
+            color: #000;
+        }
+
+        .recibo-impressao .dados-empresa {
+            margin-bottom: 20px;
+            font-size: 12px;
+        }
+
+        .recibo-impressao .dados-venda {
+            margin-bottom: 20px;
+        }
+
+        .recibo-impressao .dados-cliente {
+            margin-bottom: 20px;
+            background: #f5f5f5;
+            padding: 10px;
+            border: 1px solid #000;
+        }
+
+        .recibo-impressao table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 20px;
+        }
+
+        .recibo-impressao table th,
+        .recibo-impressao table td {
+            border: 1px solid #000;
+            padding: 8px;
+            text-align: left;
+        }
+
+        .recibo-impressao table th {
+            background: #e0e0e0;
+            font-weight: bold;
+        }
+
+        .recibo-impressao .total {
+            text-align: right;
+            font-size: 14px;
+            font-weight: bold;
+            margin-bottom: 20px;
+        }
+
+        .recibo-impressao .valor-extenso {
+            margin-bottom: 30px;
+            font-size: 12px;
+            border-top: 1px solid #000;
+            padding-top: 10px;
+            padding-bottom: 10px;
+        }
+
+        .recibo-impressao .assinatura {
+            margin-top: 80px;
+            text-align: center;
+            border-top: 1px solid #000;
+            padding-top: 15px;
+        }
+
+        .recibo-impressao .assinatura p {
+            margin: 5px 0;
+        }
+
+        /* Classe para ocultar elementos na impressão */
+        .no-print {
+            display: inline-block;
+        }
+
+        /* Estilo para campo de busca de clientes */
+        #vendaClienteSugestoes {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+        
+        #vendaClienteSugestoes div:hover {
+            background-color: #f0fdf4 !important;
+        }
+        
+        /* Estilo para produtos esgotados na tabela */
+        .produto-esgotado {
+            background-color: #fef2f2 !important;
+            border-left: 4px solid #dc2626;
+        }
+        
+        .produto-esgotado:hover {
+            background-color: #fee2e2 !important;
+        }
+        
+        .produto-esgotado td {
+            color: #991b1b;
+            font-weight: 600;
+        }
+        
+        /* CSS para Impressão */
+        @media print {
+            body * {
+                visibility: hidden;
+            }
+            
+            #reciboContainer,
+            #reciboContainer * {
+                visibility: visible;
+            }
+            
+            #reciboContainer {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 100%;
+                background: white;
+            }
+            
+            .recibo-impressao {
+                max-width: 100%;
+                margin: 0;
+                padding: 10mm;
+                page-break-after: avoid;
+            }
+
+            /* Para papel térmico 80mm */
+            @page {
+                size: A4;
+                margin: 0;
+            }
+
+            /* Ocultar botões e elementos não necessários */
+            button, nav, header, .no-print {
+                display: none !important;
+                visibility: hidden !important;
+            }
+
+            /* Garantir que cores sejam em tons de cinza/preto */
+            * {
+                color: #000 !important;
+                background: white !important;
+            }
+
+            .recibo-impressao .dados-cliente {
+                background: #f5f5f5 !important;
+            }
+
+            .recibo-impressao table th {
+                background: #e0e0e0 !important;
+            }
+        }
+
+        /* Versão para papel térmico 80mm */
+        @media print and (max-width: 80mm) {
+            .recibo-impressao {
+                max-width: 80mm;
+                padding: 5mm;
+                font-size: 10px;
+            }
+            
+            .recibo-impressao .cabecalho h1 {
+                font-size: 18px;
+            }
+            
+            .recibo-impressao table {
+                font-size: 9px;
+            }
+            
+            .recibo-impressao table th,
+            .recibo-impressao table td {
+                padding: 4px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <!-- Header -->
+    <header class="header-moderno">
+        <div class="container mx-auto px-4 py-4">
+            <div class="flex items-center justify-center">
+                <div class="text-center">
+                    <div id="logoHeader" class="h-24 mx-auto mb-2 flex items-center justify-center" style="display: none;">
+                        <img src="logo.png" alt="Menino do Alho" class="h-24 mx-auto" style="max-width: 200px;" onerror="this.style.display='none'; document.getElementById('logoFallback').style.display='flex';">
+                    </div>
+                    <h1 id="logoFallback" class="text-3xl font-bold flex items-center justify-center gap-3" style="color: #2d5a27;">
+                        <span class="text-5xl">🧄</span> Menino do Alho
+                    </h1>
+                    <p class="text-gray-600 mt-2">Gestão de Vendas e Estoque</p>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Navigation -->
+    <nav class="nav-moderno">
+        <div class="container mx-auto px-4">
+            <div class="flex flex-wrap gap-2 py-3">
+                <button onclick="window.showSection('clientes', event)" class="nav-btn-moderno px-4 py-2 rounded-md font-medium" style="background-color: #2d5a27; color: white;">
+                    <i class="fas fa-users"></i> Clientes
+                </button>
+                <button onclick="window.showSection('produtos', event)" class="nav-btn-moderno px-4 py-2 rounded-md font-medium bg-gray-200 text-gray-700 hover:bg-gray-300">
+                    <i class="fas fa-box"></i> Entrada de Produtos
+                </button>
+                <button onclick="window.showSection('vendas', event)" class="nav-btn-moderno px-4 py-2 rounded-md font-medium bg-gray-200 text-gray-700 hover:bg-gray-300">
+                    <i class="fas fa-shopping-cart"></i> Vendas
+                </button>
+                <button onclick="window.showSection('dashboard', event)" class="nav-btn-moderno px-4 py-2 rounded-md font-medium bg-gray-200 text-gray-700 hover:bg-gray-300">
+                    <i class="fas fa-chart-line"></i> Dashboard
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-4 py-8">
+        <!-- Seção Clientes -->
+        <section id="clientes" class="section-content">
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold" style="color: #2d5a27;">
+                        <i class="fas fa-users mr-2"></i>Cadastro de Clientes
+                    </h2>
+                    <button onclick="abrirModalImportacao()" class="btn-icon px-4 py-2 bg-blue-600 text-white rounded-md font-medium hover:bg-blue-700 transition-all duration-300">
+                        <i class="fas fa-file-import"></i> Importar Lista
+                    </button>
+                </div>
+                
+                <!-- Formulário de Cliente -->
+                <form id="formCliente" class="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <input type="hidden" id="clienteId">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Nome do Cliente</label>
+                        <input type="text" id="clienteNome" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Razão Social</label>
+                        <input type="text" id="clienteRazaoSocial" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">CNPJ</label>
+                        <input type="text" id="clienteCNPJ" required maxlength="18" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Cidade</label>
+                        <input type="text" id="clienteCidade" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div class="md:col-span-2 flex gap-2">
+                        <button type="submit" class="btn-primary btn-icon px-6 py-2 rounded-md font-medium">
+                            <i class="fas fa-save"></i> Salvar Cliente
+                        </button>
+                        <button type="button" onclick="limparFormCliente()" class="btn-icon px-6 py-2 bg-gray-300 text-gray-700 rounded-md font-medium hover:bg-gray-400 transition-all duration-300">
+                            <i class="fas fa-eraser"></i> Limpar
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Tabela de Clientes -->
+                <div class="overflow-x-auto">
+                    <table class="tabela-moderna min-w-full">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Razão Social</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CNPJ</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cidade</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tabelaClientes" class="bg-white divide-y divide-gray-200">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- Seção Produtos -->
+        <section id="produtos" class="section-content hidden">
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <h2 class="text-2xl font-bold mb-6" style="color: #2d5a27;">
+                    <i class="fas fa-box mr-2"></i>Entrada de Produtos
+                </h2>
+                
+                <!-- Formulário de Produto -->
+                <form id="formProduto" class="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <input type="hidden" id="produtoId">
+                    
+                    <!-- Linha 1: Identidade -->
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Tipo</label>
+                        <select id="produtoTipo" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                            <option value="ALHO">ALHO</option>
+                            <option value="SACOLA">SACOLA</option>
+                            <option value="CAFE">CAFE</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Produto (Gerado Automaticamente)</label>
+                        <input type="text" id="produtoNome" readonly class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100">
+                    </div>
+                    
+                    <!-- Linha 2: Financeiro e Volume -->
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Preço de Custo (R$)</label>
+                        <input type="text" id="produtoPrecoCusto" inputmode="decimal" placeholder="R$ 0,00" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Quantidade (Entrada)</label>
+                        <input type="number" id="produtoQuantidade" required min="1" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    
+                    <!-- Linha 3: Especificações -->
+                    <div id="divTamanho">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Tamanho</label>
+                        <select id="produtoTamanho" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                            <option value="">Selecione...</option>
+                            <option value="4">4</option>
+                            <option value="5">5</option>
+                            <option value="6">6</option>
+                            <option value="7">7</option>
+                            <option value="8">8</option>
+                            <option value="9">9</option>
+                            <option value="10">10</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Marca</label>
+                        <input type="text" id="produtoMarca" placeholder="Ex: IMPORFOZ" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    
+                    <!-- Linha 4: Logística -->
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Caminhoneiro</label>
+                        <input type="text" id="produtoCaminhoneiro" placeholder="Ex: ALEXANDRE" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Fornecedor</label>
+                        <select id="produtoFornecedor" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                            <option value="">Selecione...</option>
+                            <option value="DESTAK">DESTAK</option>
+                            <option value="PATY">PATY</option>
+                            <option value="SERVE BEM">SERVE BEM</option>
+                        </select>
+                    </div>
+                    
+                    <!-- Linha 5: Nacionalidade e Data de Chegada -->
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Nacionalidade</label>
+                        <select id="produtoNacionalidade" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                            <option value="">Selecione...</option>
+                            <option value="ARGENTINO">ARGENTINO</option>
+                            <option value="NACIONAL">NACIONAL</option>
+                            <option value="CHINES">CHINES</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Data de Chegada</label>
+                        <input type="date" id="produtoDataChegada" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    
+                    <!-- Linha 6: Total (Largura Total) -->
+                    <div class="md:col-span-2">
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Total</label>
+                        <input type="text" id="produtoTotal" readonly class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100">
+                    </div>
+                    <div class="md:col-span-2 flex gap-2">
+                        <button type="submit" class="btn-primary btn-icon px-6 py-2 rounded-md font-medium">
+                            <i class="fas fa-save"></i> Salvar Entrada
+                        </button>
+                        <button type="button" onclick="limparFormProduto()" class="btn-icon px-6 py-2 bg-gray-300 text-gray-700 rounded-md font-medium hover:bg-gray-400 transition-all duration-300">
+                            <i class="fas fa-eraser"></i> Limpar
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Tabela de Produtos -->
+                <div class="overflow-x-auto">
+                    <table class="tabela-moderna min-w-full">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Preço Custo</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fornecedor</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estoque Disponível</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tabelaProdutos" class="bg-white divide-y divide-gray-200">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- Seção Vendas -->
+        <section id="vendas" class="section-content hidden">
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <h2 class="text-2xl font-bold mb-6" style="color: #2d5a27;">
+                    <i class="fas fa-shopping-cart mr-2"></i>Vendas
+                </h2>
+                
+                <!-- Formulário de Venda -->
+                <form id="formVenda" class="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <input type="hidden" id="vendaId">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Cliente</label>
+                        <div class="relative">
+                            <input 
+                                type="text" 
+                                id="vendaClienteInput" 
+                                list="vendaClienteList" 
+                                autocomplete="off"
+                                placeholder="Digite o nome do cliente..."
+                                required 
+                                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500"
+                            >
+                            <datalist id="vendaClienteList"></datalist>
+                            <input type="hidden" id="vendaCliente" required>
+                            <div id="vendaClienteSugestoes" class="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg hidden max-h-60 overflow-y-auto"></div>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">NF (Nota Fiscal)</label>
+                        <input type="text" id="vendaNF" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Produto</label>
+                        <select id="vendaProduto" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                            <option value="">Selecione um produto...</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Preço de Venda (R$)</label>
+                        <input type="text" id="vendaPrecoVenda" inputmode="decimal" placeholder="R$ 0,00" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Quantidade Venda</label>
+                        <input type="number" id="vendaQuantidade" required min="1" class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                        <div id="estoqueDisponivelInfo" class="mt-1 text-sm hidden"></div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Data</label>
+                        <input type="date" id="vendaData" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Empresa Faturadora</label>
+                        <select id="vendaEmpresaFaturadora" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                            <option value="">Selecione...</option>
+                            <option value="PATY">PATY</option>
+                            <option value="DESTAK">DESTAK</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Total Venda</label>
+                        <input type="text" id="vendaTotal" readonly class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Lucro</label>
+                        <input type="text" id="vendaLucro" readonly class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100">
+                    </div>
+                    <div class="md:col-span-2 flex gap-2">
+                        <button type="button" onclick="adicionarAoCarrinho()" class="btn-primary btn-icon px-6 py-2 rounded-md font-medium">
+                            <i class="fas fa-cart-plus"></i> Adicionar ao Carrinho
+                        </button>
+                        <button type="button" onclick="limparFormVenda()" class="btn-icon px-6 py-2 bg-gray-300 text-gray-700 rounded-md font-medium hover:bg-gray-400 transition-all duration-300">
+                            <i class="fas fa-eraser"></i> Limpar
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Carrinho de Vendas -->
+                <div id="carrinhoContainer" class="mb-6 hidden">
+                    <div class="bg-slate-50 p-6 rounded-xl shadow-md border-t-4 border-green-800">
+                        <!-- Cabeçalho do Carrinho -->
+                        <div class="bg-white rounded-lg p-4 mb-4 border border-gray-200">
+                            <div class="flex justify-between items-center flex-wrap gap-4">
+                                <h3 class="text-2xl font-bold" style="color: #2d5a27;">
+                                    <i class="fas fa-shopping-basket mr-2"></i>Carrinho de Vendas
+                                </h3>
+                                <div class="flex items-center gap-4">
+                                    <div class="text-right">
+                                        <p class="text-sm text-gray-600 mb-1">Total do Pedido</p>
+                                        <p class="text-3xl font-bold" style="color: #10b981;">
+                                            <span id="carrinhoTotal">R$ 0,00</span>
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- Tabela do Carrinho -->
+                        <div class="bg-white rounded-lg overflow-hidden border border-gray-200 mb-4">
+                            <div class="overflow-x-auto">
+                                <table class="min-w-full">
+                                    <thead class="bg-gray-800">
+                                        <tr>
+                                            <th class="px-4 py-3 text-left text-xs font-semibold text-white uppercase tracking-wider">Produto</th>
+                                            <th class="px-4 py-3 text-center text-xs font-semibold text-white uppercase tracking-wider">Quantidade</th>
+                                            <th class="px-4 py-3 text-right text-xs font-semibold text-white uppercase tracking-wider">Preço Unitário</th>
+                                            <th class="px-4 py-3 text-right text-xs font-semibold text-white uppercase tracking-wider">Subtotal</th>
+                                            <th class="px-4 py-3 text-center text-xs font-semibold text-white uppercase tracking-wider">Ações</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="carrinhoItens" class="bg-white divide-y divide-gray-200">
+                                        <tr>
+                                            <td colspan="5" class="px-4 py-4 text-center text-gray-500">Carrinho vazio</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        
+                        <!-- Rodapé com Botões -->
+                        <div class="bg-white rounded-lg p-4 border border-gray-200 flex justify-end gap-3">
+                            <button onclick="limparCarrinho()" class="btn-icon px-6 py-3 bg-red-600 text-white rounded-lg font-semibold hover:bg-red-700 transition-all duration-300 shadow-sm">
+                                <i class="fas fa-trash"></i> Limpar Carrinho
+                            </button>
+                            <button onclick="finalizarPedido()" class="btn-primary btn-icon px-8 py-3 rounded-lg font-semibold shadow-md">
+                                <i class="fas fa-check-circle"></i> Finalizar Pedido
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabela de Vendas -->
+                <div class="overflow-x-auto">
+                    <table class="tabela-moderna min-w-full">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cliente</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">NF</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Preço Venda</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tabelaVendas" class="bg-white divide-y divide-gray-200">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- Recibo de Venda (Oculto, usado para impressão) -->
+        <div id="reciboContainer" class="hidden">
+            <div id="reciboContent" class="recibo-impressao">
+                <!-- Conteúdo será gerado dinamicamente -->
+            </div>
+        </div>
+
+        <!-- Seção Dashboard -->
+        <section id="dashboard" class="section-content hidden">
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold" style="color: #2d5a27;">
+                        <i class="fas fa-chart-line mr-2"></i>Dashboard de Resultados
+                    </h2>
+                    <div class="flex gap-2">
+                        <button onclick="Storage.exportData()" class="px-4 py-2 bg-blue-500 text-white rounded-md hover:bg-blue-600 text-sm font-medium" title="Exportar Dados">
+                            💾 Exportar
+                        </button>
+                        <label class="px-4 py-2 bg-green-500 text-white rounded-md hover:bg-green-600 text-sm font-medium cursor-pointer" title="Importar Dados">
+                            📥 Importar
+                            <input type="file" accept=".json" onchange="handleImportFile(event)" style="display: none;">
+                        </label>
+                        <button onclick="Storage.restoreBackup()" class="px-4 py-2 bg-yellow-500 text-white rounded-md hover:bg-yellow-600 text-sm font-medium" title="Restaurar Backup Automático">
+                            🔄 Restaurar Backup
+                        </button>
+                    </div>
+                </div>
+                
+                <!-- Total de Vendas por Cliente -->
+                <div class="mb-8">
+                    <h3 class="text-xl font-semibold mb-4" style="color: #2d5a27;">
+                        <i class="fas fa-users mr-2"></i>Total de Vendas por Cliente
+                    </h3>
+                    <div class="overflow-x-auto">
+                        <table class="tabela-moderna min-w-full">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cliente</th>
+                                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Total de Vendas (R$)</th>
+                                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro Total (R$)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tabelaVendasPorCliente" class="bg-white divide-y divide-gray-200">
+                            </tbody>
+                            <tfoot id="tabelaVendasPorClienteTotal" class="bg-gray-100 font-semibold">
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Volume de Vendas por Produto -->
+                <div class="mb-8">
+                    <h3 class="text-xl font-semibold mb-4" style="color: #2d5a27;">
+                        <i class="fas fa-box-open mr-2"></i>Volume de Vendas por Produto
+                    </h3>
+                    <div class="overflow-x-auto">
+                        <table class="tabela-moderna min-w-full">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
+                                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade Total</th>
+                                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro Total (R$)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tabelaVolumePorProduto" class="bg-white divide-y divide-gray-200">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Lucro de Venda por Mês -->
+                <div class="mb-8">
+                    <h3 class="text-xl font-semibold mb-4" style="color: #2d5a27;">
+                        <i class="fas fa-calendar-alt mr-2"></i>Lucro de Venda por Mês
+                    </h3>
+                    <div class="overflow-x-auto">
+                        <table class="tabela-moderna min-w-full">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Mês/Ano</th>
+                                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Total de Vendas (R$)</th>
+                                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro Total (R$)</th>
+                                    <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Margem de Lucro (%)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tabelaLucroPorMes" class="bg-white divide-y divide-gray-200">
+                            </tbody>
+                            <tfoot id="tabelaLucroPorMesTotal" class="bg-gray-100 font-semibold">
+                            </tfoot>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Resumo Financeiro -->
+                <div class="mb-8 grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <!-- Lucro Total -->
+                    <div class="card-destaque bg-gradient-to-br from-blue-50 via-blue-100 to-indigo-50" style="border-color: #3b82f6;">
+                        <div class="text-center">
+                            <i class="fas fa-chart-line icon-grande" style="color: #3b82f6;"></i>
+                            <h3 class="text-xl font-semibold mb-2" style="color: #1e40af;">Lucro Total</h3>
+                            <p class="valor-destaque text-3xl mb-1" style="color: #1e40af;">
+                                <span id="lucroTotal">R$ 0,00</span>
+                            </p>
+                            <p class="text-sm text-gray-600 mt-2">Soma de todos os lucros das vendas realizadas</p>
+                        </div>
+                    </div>
+                    
+                    <!-- Resumo Financeiro de Estoque -->
+                    <div class="card-destaque bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50" style="border-color: #2d5a27;">
+                        <div class="text-center">
+                            <i class="fas fa-warehouse icon-grande" style="color: #2d5a27;"></i>
+                            <h3 class="text-xl font-semibold mb-2" style="color: #1e3d1a;">Valor Investido em Estoque</h3>
+                            <p class="valor-destaque text-3xl mb-1" style="color: #1e3d1a;">
+                                <span id="valorTotalEstoque">R$ 0,00</span>
+                            </p>
+                            <p class="text-sm text-gray-600 mt-2">Baseado no preço de custo dos produtos que ainda estão em estoque</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Controle de Estoque Atual -->
+                <div>
+                    <h3 class="text-xl font-semibold mb-4" style="color: #2d5a27;">
+                        <i class="fas fa-warehouse mr-2"></i>Controle de Estoque Atual
+                    </h3>
+                    <div class="mb-4 p-3 bg-yellow-50 border-l-4 border-yellow-400 rounded-lg">
+                        <p class="text-sm text-yellow-800">
+                            <i class="fas fa-exclamation-triangle mr-2"></i><strong>Atenção:</strong> Produtos com estoque baixo (≤ 5 unidades) são destacados em vermelho.
+                        </p>
+                    </div>
+                    <div class="overflow-x-auto">
+                        <table class="tabela-moderna min-w-full">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
+                                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total Entrado</th>
+                                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total Vendido</th>
+                                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Saldo em Estoque</th>
+                                    <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tabelaEstoque" class="bg-white divide-y divide-gray-200">
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Modal de Histórico do Produto -->
+    <div id="modalHistoricoProduto" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center">
+        <div class="bg-white rounded-lg shadow-xl p-6 max-w-6xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center mb-4">
+                <div class="flex-1">
+                    <h3 class="text-2xl font-bold" style="color: #2d5a27;" id="modalProdutoNome">
+                        <i class="fas fa-box-open mr-2"></i>Histórico do Produto
+                    </h3>
+                    <p class="text-sm text-gray-600 mt-1" id="modalProdutoInfo">Marca e Preço de Custo</p>
+                    <div id="modalProdutoAviso" class="mt-2 hidden"></div>
+                </div>
+                <button onclick="fecharModalHistoricoProduto()" class="text-gray-400 hover:text-gray-600 text-2xl transition-all duration-300 hover:scale-110">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            
+            <!-- Resumo do Produto e Status de Estoque -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+                <div class="bg-green-50 rounded-lg p-4 border-2" style="border-color: #2e7d32;">
+                    <p class="text-sm text-gray-600">Quantidade Total Comprada</p>
+                    <p class="text-2xl font-bold text-gray-900" id="totalCompradoProduto">0</p>
+                </div>
+                <div class="bg-blue-50 rounded-lg p-4 border-2 border-blue-500">
+                    <p class="text-sm text-gray-600">Quantidade Vendida</p>
+                    <p class="text-2xl font-bold text-gray-900" id="totalVendidoProduto">0</p>
+                </div>
+                <div class="bg-yellow-50 rounded-lg p-4 border-2 border-yellow-500">
+                    <p class="text-sm text-gray-600">Saldo em Estoque</p>
+                    <p class="text-2xl font-bold text-gray-900" id="saldoEstoqueProduto">0</p>
+                </div>
+            </div>
+            
+            <!-- Tabela de Destino (Vendas) -->
+            <div class="mb-4">
+                <h4 class="text-lg font-semibold mb-3" style="color: #2d5a27;">
+                    <i class="fas fa-shipping-fast mr-2"></i>Destino das Vendas
+                </h4>
+                <div class="overflow-x-auto">
+                    <table class="tabela-moderna min-w-full">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cliente</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">NF</th>
+                                <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade</th>
+                                <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Preço de Venda</th>
+                                <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro Gerado</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tabelaHistoricoProduto" class="bg-white divide-y divide-gray-200">
+                            <tr>
+                                <td colspan="6" class="px-4 py-4 text-center text-gray-500">Carregando histórico...</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <!-- Rodapé com Totais -->
+            <div class="bg-gray-50 rounded-lg p-4 border-t-2 border-green-500">
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <p class="text-sm text-gray-600">Total de Faturamento:</p>
+                        <p class="text-2xl font-bold text-gray-900" id="totalFaturamentoProduto">R$ 0,00</p>
+                    </div>
+                    <div>
+                        <p class="text-sm text-gray-600">Lucro Total Acumulado:</p>
+                        <p class="text-2xl font-bold text-green-600" id="lucroTotalProduto">R$ 0,00</p>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="mt-4 flex justify-end">
+                <button onclick="fecharModalHistoricoProduto()" class="btn-icon px-4 py-2 bg-gray-300 text-gray-700 rounded-md font-medium hover:bg-gray-400 transition-all duration-300">
+                    <i class="fas fa-times"></i> Fechar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Histórico do Cliente -->
+    <div id="modalHistoricoCliente" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center">
+        <div class="bg-white rounded-lg shadow-xl p-6 max-w-5xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center mb-4">
+                <div>
+                    <h3 class="text-2xl font-bold" style="color: #2d5a27;" id="modalClienteNome">
+                        <i class="fas fa-user-circle mr-2"></i>Histórico do Cliente
+                    </h3>
+                    <p class="text-sm text-gray-600 mt-1" id="modalClienteInfo">CNPJ e Cidade</p>
+                </div>
+                <button onclick="fecharModalHistoricoCliente()" class="text-gray-400 hover:text-gray-600 text-2xl transition-all duration-300 hover:scale-110">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            
+            <!-- Filtro de Ano -->
+            <div class="mb-4 flex items-center gap-2">
+                <label class="text-sm font-medium text-gray-700">Filtrar por Ano:</label>
+                <select id="filtroAnoHistorico" class="px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
+                    <option value="todos">Todos os Anos</option>
+                </select>
+            </div>
+            
+            <!-- Tabela de Histórico -->
+            <div class="overflow-x-auto mb-4">
+                <table class="min-w-full divide-y divide-gray-200">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">NF</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
+                            <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade</th>
+                            <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Valor Total</th>
+                            <th class="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabelaHistoricoCliente" class="bg-white divide-y divide-gray-200">
+                        <tr>
+                            <td colspan="6" class="px-4 py-4 text-center text-gray-500">Carregando histórico...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            
+            <!-- Resumo Final -->
+            <div class="bg-gray-50 rounded-lg p-4 border-t-2 border-green-500">
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <p class="text-sm text-gray-600">Total Comprado:</p>
+                        <p class="text-2xl font-bold text-gray-900" id="totalCompradoCliente">R$ 0,00</p>
+                    </div>
+                    <div>
+                        <p class="text-sm text-gray-600">Lucro Total Gerado:</p>
+                        <p class="text-2xl font-bold text-green-600" id="lucroTotalCliente">R$ 0,00</p>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="mt-4 flex justify-end">
+                <button onclick="fecharModalHistoricoCliente()" class="btn-icon px-4 py-2 bg-gray-300 text-gray-700 rounded-md font-medium hover:bg-gray-400 transition-all duration-300">
+                    <i class="fas fa-times"></i> Fechar
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal de Importação -->
+    <div id="modalImportacao" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center">
+        <div class="bg-white rounded-lg shadow-xl p-6 max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-bold" style="color: #2e7d32;">Importar Lista de Clientes</h3>
+                <button onclick="fecharModalImportacao()" class="text-gray-400 hover:text-gray-600 text-2xl">
+                    ✕
+                </button>
+            </div>
+            <div class="mb-4">
+                <p class="text-sm text-gray-600 mb-2">
+                    Cole os dados copiados do Numbers abaixo. O formato esperado é:
+                </p>
+                <p class="text-xs text-gray-500 font-mono bg-gray-100 p-2 rounded">
+                    Nome [Tab] Razão Social [Tab] CNPJ [Tab] Cidade
+                </p>
+                <p class="text-xs text-gray-500 mt-2">
+                    Cada linha representa um cliente. O CNPJ pode estar com ou sem formatação.
+                </p>
+            </div>
+            <textarea 
+                id="textareaImportacao" 
+                class="w-full h-64 p-3 border border-gray-300 rounded-md font-mono text-sm"
+                placeholder="Cole aqui os dados do Numbers...&#10;Exemplo:&#10;João Silva	João Silva LTDA	12.345.678/0001-90	São Paulo&#10;Maria Santos	Maria Santos ME	98.765.432/0001-10	Rio de Janeiro"
+            ></textarea>
+            <div class="flex gap-2 mt-4">
+                <button onclick="processarImportacao()" class="btn-icon flex-1 px-4 py-2 bg-green-600 text-white rounded-md font-medium hover:bg-green-700 transition-all duration-300">
+                    <i class="fas fa-check"></i> Importar Clientes
+                </button>
+                <button onclick="fecharModalImportacao()" class="btn-icon px-4 py-2 bg-gray-300 text-gray-700 rounded-md font-medium hover:bg-gray-400 transition-all duration-300">
+                    <i class="fas fa-times"></i> Cancelar
+                </button>
+            </div>
+            <div id="importacaoStatus" class="mt-4 hidden"></div>
+        </div>
+    </div>
+
+    <!-- Notificação Toast -->
+    <div id="toastNotification" class="fixed top-4 right-4 z-50 hidden">
+        <div class="bg-white rounded-lg shadow-lg p-4 border-l-4 min-w-[300px]">
+            <div class="flex items-center">
+                <span id="toastIcon" class="text-2xl mr-3"></span>
+                <div class="flex-1">
+                    <p id="toastMessage" class="text-sm font-medium text-gray-900"></p>
+                </div>
+                <button onclick="fecharNotificacao()" class="ml-4 text-gray-400 hover:text-gray-600 text-lg">
+                    ✕
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script src="api.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,42 @@
+===========================================
+INSTRUÇÕES PARA ADICIONAR A LOGO
+===========================================
+
+A logo do "Menino do Alho" foi integrada na aplicação!
+
+LOCALIZAÇÃO:
+-------------
+1. Coloque o arquivo da logo na mesma pasta do index.html
+2. O arquivo deve se chamar: "logo.png"
+
+FORMATOS ACEITOS:
+-----------------
+- PNG (recomendado)
+- JPG/JPEG
+- SVG
+- WEBP
+
+TAMANHO RECOMENDADO:
+-------------------
+- Largura: 200-300px
+- Altura: proporcional
+- Resolução: 72-150 DPI (para web)
+
+ONDE A LOGO APARECE:
+-------------------
+✅ Cabeçalho principal da aplicação
+✅ Recibo de venda (impressão)
+
+FALLBACK:
+---------
+Se a logo não for encontrada, o sistema exibirá automaticamente:
+- No cabeçalho: "🧄 Menino do Alho" (texto)
+- No recibo: Apenas o texto "MENINO DO ALHO"
+
+AJUSTES:
+--------
+Se quiser alterar o tamanho da logo, edite:
+- Cabeçalho: class="h-24" no index.html (linha ~15)
+- Recibo: max-width: 200px no CSS (linha ~39)
+
+===========================================
