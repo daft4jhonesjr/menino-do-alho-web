@@ -531,22 +531,32 @@ function adaptarFormularioPorTipo(limparCampos = true) {
     atualizarComposicaoProduto();
 }
 
+/**
+ * Nome automático do produto: TIPO + NACIONALIDADE + MARCA + TAMANHO + ' (' + DATA_CHEGADA + ')'.
+ * A data (DD/MM/YYYY) diferencia lotes iguais e evita mistura de estoque.
+ * Ex.: ALHO ARGENTINO IMPORFOZ 8 (24/01/2026)
+ */
 function atualizarComposicaoProduto() {
     const tipo = document.getElementById('produtoTipo').value || 'ALHO';
     const nacionalidade = document.getElementById('produtoNacionalidade').value || '';
     const marca = document.getElementById('produtoMarca').value || '';
     const tamanho = document.getElementById('produtoTamanho').value || '';
+    const dataChegadaRaw = document.getElementById('produtoDataChegada').value || '';
     
-    // Para CAFE, não incluir tamanho no nome
     let partesNome = [tipo, nacionalidade, marca];
     if (tipo !== 'CAFE' && tamanho) {
         partesNome.push(tamanho);
     }
+    const base = partesNome.filter(p => p && p !== 'N/A').join(' ');
     
-    const produtoNome = partesNome.filter(p => p && p !== 'N/A').join(' ');
+    let dataFormatada = '';
+    if (dataChegadaRaw) {
+        const [y, m, d] = dataChegadaRaw.split('-');
+        if (d && m && y) dataFormatada = `${d}/${m}/${y}`;
+    }
+    const produtoNome = dataFormatada ? `${base} (${dataFormatada})` : base;
     document.getElementById('produtoNome').value = produtoNome;
     
-    // Calcular total
     calcularTotalProduto();
 }
 
@@ -1995,114 +2005,58 @@ async function atualizarVolumePorProduto() {
 }
 
 async function atualizarLucroPorMes() {
-    const vendas = await Storage.getVendas();
-    const produtos = await Storage.getProdutos();
     const tabela = document.getElementById('tabelaLucroPorMes');
     const tabelaTotal = document.getElementById('tabelaLucroPorMesTotal');
-    
-    // Agrupar vendas por mês/ano
-    const dadosPorMes = {};
-    
-    // Nomes dos meses em português
-    const meses = [
-        'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
-        'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
-    ];
-    
-    vendas.forEach(venda => {
-        if (!venda.data) return;
-        
-        // Extrair mês e ano da data
-        const data = new Date(venda.data + 'T00:00:00');
-        const mes = data.getMonth(); // 0-11
-        const ano = data.getFullYear();
-        const chaveMes = `${ano}-${String(mes + 1).padStart(2, '0')}`;
-        
-        if (!dadosPorMes[chaveMes]) {
-            dadosPorMes[chaveMes] = {
-                mes: mes,
-                ano: ano,
-                mesNome: meses[mes],
-                totalVendas: 0,
-                lucroTotal: 0
-            };
-        }
-        
-        // Somar total de vendas
-        dadosPorMes[chaveMes].totalVendas += venda.totalVenda || 0;
-        
-        // Calcular lucro da venda
-        let lucroVenda = 0;
-        
-        // Se a venda já tem lucro calculado, usar ele
-        if (venda.lucro !== undefined && venda.lucro !== null && !isNaN(venda.lucro)) {
-            lucroVenda = parseFloat(venda.lucro);
-        } else {
-            // Calcular lucro buscando preço de custo do produto
-            const produtoEncontrado = produtos.find(p => p.nome === venda.produto);
-            
-            if (produtoEncontrado && venda.precoVenda && venda.quantidade) {
-                const precoVenda = parseFloat(venda.precoVenda) || 0;
-                const precoCusto = parseFloat(produtoEncontrado.precoCusto) || 0;
-                const quantidade = parseInt(venda.quantidade) || 0;
-                lucroVenda = (precoVenda - precoCusto) * quantidade;
-            } else if (venda.precoVenda && venda.precoCusto && venda.quantidade) {
-                // Fallback: usar preço de custo salvo na venda
-                const precoVenda = parseFloat(venda.precoVenda) || 0;
-                const precoCusto = parseFloat(venda.precoCusto) || 0;
-                const quantidade = parseInt(venda.quantidade) || 0;
-                lucroVenda = (precoVenda - precoCusto) * quantidade;
-            }
-        }
-        
-        dadosPorMes[chaveMes].lucroTotal += lucroVenda;
-    });
-    
+    if (!tabela || !tabelaTotal) return;
+
     tabela.innerHTML = '';
     tabelaTotal.innerHTML = '';
-    
-    if (Object.keys(dadosPorMes).length === 0) {
+
+    let lucroPorMes = [];
+    try {
+        const r = await fetch('/api/dashboard', { credentials: 'same-origin' });
+        if (r.status === 401) { window.location.href = '/login'; return; }
+        if (!r.ok) throw new Error('Erro ao carregar dashboard');
+        const d = await r.json();
+        lucroPorMes = d.lucroPorMes || [];
+    } catch (e) {
+        console.warn('atualizarLucroPorMes:', e);
+        tabela.innerHTML = '<tr><td colspan="4" class="px-4 py-4 text-center text-gray-500">Erro ao carregar dados</td></tr>';
+        return;
+    }
+
+    if (lucroPorMes.length === 0) {
         tabela.innerHTML = '<tr><td colspan="4" class="px-4 py-4 text-center text-gray-500">Nenhuma venda registrada</td></tr>';
         return;
     }
-    
-    // Converter para array e ordenar por data (mais recente primeiro)
-    const mesesOrdenados = Object.values(dadosPorMes).sort((a, b) => {
-        if (a.ano !== b.ano) {
-            return b.ano - a.ano; // Ano decrescente
-        }
-        return b.mes - a.mes; // Mês decrescente
-    });
-    
-    // Calcular totais gerais
+
     let totalGeralVendas = 0;
     let totalGeralLucro = 0;
-    
-    // Criar linhas da tabela
-    mesesOrdenados.forEach(dados => {
-        totalGeralVendas += dados.totalVendas;
-        totalGeralLucro += dados.lucroTotal;
-        
-        // Calcular margem de lucro (%)
-        const margemLucro = dados.totalVendas > 0 
-            ? (dados.lucroTotal / dados.totalVendas) * 100 
-            : 0;
-        
+
+    lucroPorMes.forEach(item => {
+        let mesAno = item.mes_ano;
+        if (!mesAno || mesAno === 'null' || mesAno === undefined) {
+            mesAno = 'Data Desconhecida';
+        } else {
+            mesAno = String(mesAno);
+        }
+        const totalVendas = Number(item.totalVendas) || 0;
+        const lucroTotal = Number(item.lucroTotal) || 0;
+        totalGeralVendas += totalVendas;
+        totalGeralLucro += lucroTotal;
+        const margemLucro = totalVendas > 0 ? (lucroTotal / totalVendas) * 100 : 0;
+
         const row = document.createElement('tr');
         row.innerHTML = `
-            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">${dados.mesNome}/${dados.ano}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-right font-semibold valor-destaque text-gray-900">${dados.totalVendas.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-right font-semibold ${dados.lucroTotal >= 0 ? 'lucro-positivo' : 'lucro-negativo'}">${dados.lucroTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">${mesAno}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-right font-semibold valor-destaque text-gray-900">${totalVendas.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-right font-semibold ${lucroTotal >= 0 ? 'lucro-positivo' : 'lucro-negativo'}">${lucroTotal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm text-right font-semibold ${margemLucro >= 0 ? 'lucro-positivo' : 'lucro-negativo'}">${margemLucro.toFixed(2)}%</td>
         `;
         tabela.appendChild(row);
     });
-    
-    // Adicionar linha de total geral
-    const margemLucroGeral = totalGeralVendas > 0 
-        ? (totalGeralLucro / totalGeralVendas) * 100 
-        : 0;
-    
+
+    const margemLucroGeral = totalGeralVendas > 0 ? (totalGeralLucro / totalGeralVendas) * 100 : 0;
     const rowTotal = document.createElement('tr');
     rowTotal.innerHTML = `
         <td class="px-4 py-3 whitespace-nowrap text-sm font-bold text-gray-900">TOTAL GERAL</td>
@@ -2876,6 +2830,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('produtoNacionalidade').addEventListener('change', atualizarComposicaoProduto);
     document.getElementById('produtoMarca').addEventListener('input', atualizarComposicaoProduto);
     document.getElementById('produtoTamanho').addEventListener('change', atualizarComposicaoProduto);
+    document.getElementById('produtoDataChegada').addEventListener('change', atualizarComposicaoProduto);
+    document.getElementById('produtoDataChegada').addEventListener('input', atualizarComposicaoProduto);
     
     // Inicializar formulário com tipo padrão (ALHO)
     adaptarFormularioPorTipo();
@@ -2905,6 +2861,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Data padrão
     document.getElementById('produtoDataChegada').value = new Date().toISOString().split('T')[0];
     document.getElementById('vendaData').value = new Date().toISOString().split('T')[0];
+    atualizarComposicaoProduto();
     
     await verificarServidor();
     

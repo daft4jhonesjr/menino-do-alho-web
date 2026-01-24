@@ -5,9 +5,10 @@ Servidor Flask para Menino do Alho
 API REST para gerenciar Clientes, Produtos e Vendas
 """
 
-from flask import Flask, request, jsonify, send_from_directory, render_template, redirect, url_for
+from flask import Flask, request, jsonify, send_from_directory, render_template, redirect, url_for, g, has_request_context
 from flask_cors import CORS
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
+from flask_caching import Cache
 from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
 import sqlite3
@@ -23,6 +24,11 @@ CORS(app)  # Permitir requisições do frontend
 # Chave secreta para sessões (use variável de ambiente em produção)
 app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'menino-do-alho-secret-key-trocar-em-producao')
 
+# Cache (SimpleCache, 5 min) para listas pesadas (dropdowns)
+app.config['CACHE_TYPE'] = 'SimpleCache'
+app.config['CACHE_DEFAULT_TIMEOUT'] = 300
+cache = Cache(app)
+
 # Código de convite para cadastro (use variável de ambiente em produção)
 CODIGO_CONVITE = os.environ.get('CODIGO_CONVITE', 'ALHO2026')
 
@@ -35,16 +41,43 @@ IS_POSTGRES = bool(DATABASE_URL)
 
 if IS_POSTGRES:
     import psycopg2
+    from psycopg2 import pool as pg_pool
     from psycopg2.extras import RealDictCursor
 
-    # Render normalmente fornece DATABASE_URL como postgres://...; psycopg2 aceita, mas padronizamos.
     if DATABASE_URL.startswith('postgres://'):
         DATABASE_URL = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
 
-    print("Conectado ao PostgreSQL!")
+    db_pool = pg_pool.ThreadedConnectionPool(minconn=1, maxconn=10, dsn=DATABASE_URL)
+    print("Conectado ao PostgreSQL! (pool min=1, max=10)")
+
+    class _PooledConnection:
+        """Wrapper que devolve a conexão ao pool em close() e usa RealDictCursor."""
+
+        def __init__(self, conn, pool):
+            self._conn = conn
+            self._pool = pool
+
+        def cursor(self, *a, **kw):
+            kw.pop('cursor_factory', None)
+            return self._conn.cursor(*a, cursor_factory=RealDictCursor, **kw)
+
+        def commit(self):
+            return self._conn.commit()
+
+        def rollback(self):
+            return self._conn.rollback()
+
+        def close(self):
+            # Em request: teardown faz putconn; evita double-put.
+            if has_request_context() and getattr(g, 'db_conn', None) is self:
+                return
+            self._pool.putconn(self._conn)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
 else:
-    # Caminho do banco SQLite local
     DB_PATH = 'database.db'
+    db_pool = None
 
 
 def _adapt_sql(sql: str) -> str:
@@ -56,13 +89,29 @@ def _adapt_sql(sql: str) -> str:
 
 
 def get_db_connection():
-    """Obter conexão com o banco de dados (PostgreSQL ou SQLite)."""
+    """Obter conexão com o banco de dados (PostgreSQL via pool ou SQLite)."""
     if IS_POSTGRES:
-        conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
-        return conn
+        if has_request_context() and getattr(g, 'db_conn', None) is not None:
+            return g.db_conn
+        raw = db_pool.getconn()
+        wrapped = _PooledConnection(raw, db_pool)
+        if has_request_context():
+            g.db_conn = wrapped
+        return wrapped
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+@app.teardown_appcontext
+def _teardown_db(exception=None):
+    """Devolve conexão ao pool ao fim do request (PostgreSQL)."""
+    if not IS_POSTGRES:
+        return
+    if has_request_context() and getattr(g, 'db_conn', None) is not None:
+        w = g.db_conn
+        g.db_conn = None
+        db_pool.putconn(w._conn)
 
 
 def db_execute(conn, sql: str, params=None, fetchone=False, fetchall=False):
@@ -460,6 +509,7 @@ def setup_admin_master():
 
 @app.route('/api/clientes', methods=['GET'])
 @login_required
+@cache.cached(timeout=300)
 def get_clientes():
     """Obter todos os clientes"""
     try:
@@ -493,6 +543,7 @@ def create_cliente():
         )
         conn.commit()
         conn.close()
+        cache.clear()
         return jsonify({'id': cliente_id, 'message': 'Cliente criado com sucesso'}), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -516,7 +567,7 @@ def update_cliente(cliente_id):
         
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({'message': 'Cliente atualizado com sucesso'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -532,7 +583,7 @@ def delete_cliente(cliente_id):
         cursor.execute(_adapt_sql('DELETE FROM clientes WHERE id = ?'), (cliente_id,))
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({'message': 'Cliente excluído com sucesso'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -719,14 +770,14 @@ def importar_clientes():
         
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({
             'criados': criados,
             'atualizados': atualizados,
             'total': len(df),
             'erros': erros
         }), 200
-        
+
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -736,6 +787,7 @@ def importar_clientes():
 
 @app.route('/api/produtos', methods=['GET'])
 @login_required
+@cache.cached(timeout=300)
 def get_produtos():
     """Obter todos os produtos"""
     try:
@@ -757,7 +809,8 @@ def get_produtos():
 @login_required
 @require_can_edit
 def create_produto():
-    """Criar novo produto"""
+    """Criar novo produto. O campo nome vem do frontend com formato
+    TIPO + MARCA + TAMANHO + ' (DD/MM/YYYY)' para diferenciar lotes."""
     try:
         data = request.json
         data_chegada_iso = _parse_data_chegada(data.get('dataChegada'))
@@ -776,7 +829,7 @@ def create_produto():
         )
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({'id': produto_id, 'message': 'Produto criado com sucesso'}), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -806,7 +859,7 @@ def update_produto(produto_id):
         
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({'message': 'Produto atualizado com sucesso'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -822,7 +875,7 @@ def delete_produto(produto_id):
         cursor.execute(_adapt_sql('DELETE FROM produtos WHERE id = ?'), (produto_id,))
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({'message': 'Produto excluído com sucesso'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -917,7 +970,7 @@ def create_venda():
         )
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({'id': venda_id, 'message': 'Venda criada com sucesso'}), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -986,7 +1039,7 @@ def update_venda(venda_id):
         
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({'message': 'Venda atualizada com sucesso'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -1002,7 +1055,7 @@ def delete_venda(venda_id):
         cursor.execute(_adapt_sql('DELETE FROM vendas WHERE id = ?'), (venda_id,))
         conn.commit()
         conn.close()
-        
+        cache.clear()
         return jsonify({'message': 'Venda excluída com sucesso'}), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -1107,6 +1160,36 @@ def api_dashboard():
             LIMIT 10
         ''')
         top_produtos = [{'label': r['produto'], 'valor': float(r['total'])} for r in cur.fetchall()]
+
+        # Lucro por mês (agregação por data): SQLite strftime vs Postgres TO_CHAR
+        if IS_POSTGRES:
+            cur.execute('''
+                SELECT TO_CHAR(DATE_TRUNC('month', data)::date, 'MM/YYYY') AS mes_ano,
+                       COALESCE(SUM(total_venda), 0) AS total_vendas,
+                       COALESCE(SUM(lucro), 0) AS lucro_total
+                FROM vendas
+                WHERE data IS NOT NULL
+                GROUP BY DATE_TRUNC('month', data)
+                ORDER BY DATE_TRUNC('month', data) DESC
+            ''')
+        else:
+            cur.execute('''
+                SELECT strftime('%m/%Y', data) AS mes_ano,
+                       COALESCE(SUM(total_venda), 0) AS total_vendas,
+                       COALESCE(SUM(lucro), 0) AS lucro_total
+                FROM vendas
+                WHERE data IS NOT NULL
+                GROUP BY strftime('%Y-%m', data)
+                ORDER BY strftime('%Y-%m', data) DESC
+            ''')
+        lucro_por_mes = []
+        for r in cur.fetchall():
+            row = dict(r)
+            lucro_por_mes.append({
+                'mes_ano': str(row.get('mes_ano') or ''),
+                'totalVendas': float(row.get('total_vendas') or 0),
+                'lucroTotal': float(row.get('lucro_total') or 0)
+            })
         
         conn.close()
         return jsonify({
@@ -1116,7 +1199,8 @@ def api_dashboard():
                 'ticketMedio': ticket_medio
             },
             'ultimos7Dias': ultimos_7,
-            'topProdutos': top_produtos
+            'topProdutos': top_produtos,
+            'lucroPorMes': lucro_por_mes
         }), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
