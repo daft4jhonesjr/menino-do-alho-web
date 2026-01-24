@@ -19,7 +19,8 @@ async function apiRequest(endpoint, method = 'GET', data = null) {
             method: method,
             headers: {
                 'Content-Type': 'application/json',
-            }
+            },
+            credentials: 'same-origin'
         };
         
         if (data) {
@@ -27,6 +28,35 @@ async function apiRequest(endpoint, method = 'GET', data = null) {
         }
         
         const response = await fetch(`${API_BASE_URL}${endpoint}`, options);
+        
+        if (response.status === 401) {
+            let errorData;
+            try {
+                errorData = await response.json();
+            } catch (e) {
+                errorData = { login_required: true };
+            }
+            if (errorData.login_required || errorData.error) {
+                window.location.href = '/login';
+                throw new Error('Sessão expirada. Redirecionando para login.');
+            }
+        }
+        if (response.status === 403) {
+            let errorData;
+            try {
+                errorData = await response.json();
+            } catch (e) {
+                errorData = { error: 'Acesso negado.' };
+            }
+            if (typeof window.mostrarNotificacao === 'function') {
+                window.mostrarNotificacao(errorData.error || 'Acesso negado. Você não tem permissão para esta ação.', 'error');
+            }
+            const err = new Error(errorData.error || 'Acesso negado');
+            err.response = response;
+            err.status = 403;
+            err.data = errorData;
+            throw err;
+        }
         
         if (!response.ok) {
             let errorData;

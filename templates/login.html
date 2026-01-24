@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login — Menino do Alho</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { font-family: 'Inter', 'Segoe UI', -apple-system, sans-serif; }
+        body { background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%); min-height: 100vh; }
+        .btn-login {
+            background-color: #2d5a27;
+            color: white;
+            font-weight: 600;
+            padding: 0.625rem 1.25rem;
+            border-radius: 0.5rem;
+            transition: all 0.3s ease;
+        }
+        .btn-login:hover { background-color: #1e3d1a; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(45, 90, 39, 0.3); }
+        .btn-login:active { transform: translateY(0); }
+        .card { box-shadow: 0 4px 15px rgba(0,0,0,0.05); border-radius: 12px; }
+    </style>
+</head>
+<body class="flex items-center justify-center min-h-screen px-4">
+    <div class="w-full max-w-md">
+        <div class="bg-white card p-8">
+            <div class="text-center mb-8">
+                <div class="text-5xl mb-3">🧄</div>
+                <h1 class="text-2xl font-bold text-gray-800">Menino do Alho</h1>
+                <p class="text-gray-500 text-sm mt-1">Gestão de Vendas e Estoque</p>
+            </div>
+            {% if error %}
+            <div class="mb-4 p-3 rounded-lg bg-red-50 text-red-700 text-sm flex items-center gap-2">
+                <i class="fas fa-exclamation-circle"></i>
+                <span>{{ error }}</span>
+            </div>
+            {% endif %}
+            <form method="post" action="{{ url_for('login') }}" class="space-y-4">
+                <div>
+                    <label for="username" class="block text-sm font-medium text-gray-700 mb-1">Usuário</label>
+                    <input type="text" id="username" name="username" required autocomplete="username"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent"
+                           placeholder="Digite seu usuário">
+                </div>
+                <div>
+                    <label for="password" class="block text-sm font-medium text-gray-700 mb-1">Senha</label>
+                    <input type="password" id="password" name="password" required autocomplete="current-password"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-600 focus:border-transparent"
+                           placeholder="Digite sua senha">
+                </div>
+                <button type="submit" class="btn-login w-full flex items-center justify-center gap-2">
+                    <i class="fas fa-sign-in-alt"></i>
+                    Entrar
+                </button>
+            </form>
+            <p class="text-center text-gray-500 text-sm mt-4">
+                Não tem conta? <a href="{{ url_for('register') }}" class="text-green-600 font-medium hover:underline">Cadastrar</a>
+            </p>
+        </div>
+        <p class="text-center text-gray-400 text-sm mt-6">© Menino do Alho</p>
+    </div>
+</body>
+</html>

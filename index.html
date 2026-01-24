@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- html2pdf.js para geração de PDF -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <!-- Chart.js para gráficos do Dashboard -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
     <!-- Google Fonts - Inter -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -393,6 +395,15 @@
                 <button onclick="window.showSection('dashboard', event)" class="nav-btn-moderno px-4 py-2 rounded-md font-medium bg-gray-200 text-gray-700 hover:bg-gray-300">
                     <i class="fas fa-chart-line"></i> Dashboard
                 </button>
+                <a id="navAdmin" href="/admin/users" class="nav-btn-moderno px-4 py-2 rounded-md font-medium bg-gray-200 text-gray-700 hover:bg-gray-300 hidden no-print">
+                    <i class="fas fa-users-cog"></i> Gerenciar Usuários
+                </a>
+                <a href="/perfil" class="nav-btn-moderno px-4 py-2 rounded-md font-medium bg-gray-200 text-gray-700 hover:bg-gray-300 no-print" title="Minha Conta">
+                    <i class="fas fa-user-circle"></i> Minha Conta
+                </a>
+                <a href="/logout" class="nav-btn-moderno px-4 py-2 rounded-md font-medium bg-gray-200 text-gray-700 hover:bg-gray-300 hover:bg-red-100 hover:text-red-700 ml-auto no-print">
+                    <i class="fas fa-sign-out-alt"></i> Sair
+                </a>
             </div>
         </div>
     </nav>
@@ -406,7 +417,7 @@
                     <h2 class="text-2xl font-bold" style="color: #2d5a27;">
                         <i class="fas fa-users mr-2"></i>Cadastro de Clientes
                     </h2>
-                    <button onclick="abrirModalImportacao()" class="btn-icon px-4 py-2 bg-blue-600 text-white rounded-md font-medium hover:bg-blue-700 transition-all duration-300">
+                    <button data-viewer-hide onclick="abrirModalImportacao()" class="btn-icon px-4 py-2 bg-blue-600 text-white rounded-md font-medium hover:bg-blue-700 transition-all duration-300">
                         <i class="fas fa-file-import"></i> Importar Lista
                     </button>
                 </div>
@@ -430,7 +441,7 @@
                         <label class="block text-sm font-medium text-gray-700 mb-1">Cidade</label>
                         <input type="text" id="clienteCidade" required class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-green-500">
                     </div>
-                    <div class="md:col-span-2 flex gap-2">
+                    <div class="md:col-span-2 flex gap-2" data-viewer-hide>
                         <button type="submit" class="btn-primary btn-icon px-6 py-2 rounded-md font-medium">
                             <i class="fas fa-save"></i> Salvar Cliente
                         </button>
@@ -450,6 +461,7 @@
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Razão Social</th>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">CNPJ</th>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cidade</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lançado por</th>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
                             </tr>
                         </thead>
@@ -549,7 +561,7 @@
                         <label class="block text-sm font-medium text-gray-700 mb-1">Total</label>
                         <input type="text" id="produtoTotal" readonly class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100">
                     </div>
-                    <div class="md:col-span-2 flex gap-2">
+                    <div class="md:col-span-2 flex gap-2" data-viewer-hide>
                         <button type="submit" class="btn-primary btn-icon px-6 py-2 rounded-md font-medium">
                             <i class="fas fa-save"></i> Salvar Entrada
                         </button>
@@ -649,7 +661,7 @@
                         <label class="block text-sm font-medium text-gray-700 mb-1">Lucro</label>
                         <input type="text" id="vendaLucro" readonly class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-100">
                     </div>
-                    <div class="md:col-span-2 flex gap-2">
+                    <div class="md:col-span-2 flex gap-2" data-viewer-hide>
                         <button type="button" onclick="adicionarAoCarrinho()" class="btn-primary btn-icon px-6 py-2 rounded-md font-medium">
                             <i class="fas fa-cart-plus"></i> Adicionar ao Carrinho
                         </button>
@@ -702,7 +714,7 @@
                         </div>
                         
                         <!-- Rodapé com Botões -->
-                        <div class="bg-white rounded-lg p-4 border border-gray-200 flex justify-end gap-3">
+                        <div class="bg-white rounded-lg p-4 border border-gray-200 flex justify-end gap-3" data-viewer-hide>
                             <button onclick="limparCarrinho()" class="btn-icon px-6 py-3 bg-red-600 text-white rounded-lg font-semibold hover:bg-red-700 transition-all duration-300 shadow-sm">
                                 <i class="fas fa-trash"></i> Limpar Carrinho
                             </button>
@@ -727,6 +739,7 @@
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro</th>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
+                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lançado por</th>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
                             </tr>
                         </thead>
@@ -762,6 +775,38 @@
                         <button onclick="Storage.restoreBackup()" class="px-4 py-2 bg-yellow-500 text-white rounded-md hover:bg-yellow-600 text-sm font-medium" title="Restaurar Backup Automático">
                             🔄 Restaurar Backup
                         </button>
+                    </div>
+                </div>
+                
+                <!-- Resumo KPIs -->
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+                    <div class="bg-gradient-to-br from-emerald-50 to-green-50 rounded-xl p-5 border border-green-100 shadow-sm">
+                        <p class="text-sm font-medium text-gray-600 mb-1">Faturamento do Mês</p>
+                        <p id="kpiFaturamento" class="text-2xl font-bold" style="color: #2d5a27;">R$ 0,00</p>
+                    </div>
+                    <div class="bg-gradient-to-br from-blue-50 to-indigo-50 rounded-xl p-5 border border-blue-100 shadow-sm">
+                        <p class="text-sm font-medium text-gray-600 mb-1">Total de Vendas (Qtd)</p>
+                        <p id="kpiTotalVendas" class="text-2xl font-bold" style="color: #1e40af;">0</p>
+                    </div>
+                    <div class="bg-gradient-to-br from-amber-50 to-orange-50 rounded-xl p-5 border border-amber-100 shadow-sm">
+                        <p class="text-sm font-medium text-gray-600 mb-1">Ticket Médio</p>
+                        <p id="kpiTicketMedio" class="text-2xl font-bold" style="color: #b45309;">R$ 0,00</p>
+                    </div>
+                </div>
+                
+                <!-- Gráficos -->
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+                    <div class="bg-white rounded-xl p-4 border border-gray-100 shadow-sm">
+                        <h3 class="text-lg font-semibold mb-4" style="color: #2d5a27;">Vendas nos últimos 7 dias</h3>
+                        <div class="h-64">
+                            <canvas id="chartUltimos7Dias"></canvas>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-xl p-4 border border-gray-100 shadow-sm">
+                        <h3 class="text-lg font-semibold mb-4" style="color: #2d5a27;">Top Produtos</h3>
+                        <div class="h-64">
+                            <canvas id="chartTopProdutos"></canvas>
+                        </div>
                     </div>
                 </div>
                 

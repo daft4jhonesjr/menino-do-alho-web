@@ -215,17 +215,23 @@ async function carregarClientes() {
     tabela.innerHTML = '';
     
     if (clientes.length === 0) {
-        tabela.innerHTML = '<tr><td colspan="6" class="px-4 py-4 text-center text-gray-500">Nenhum cliente cadastrado</td></tr>';
+        tabela.innerHTML = '<tr><td colspan="7" class="px-4 py-4 text-center text-gray-500">Nenhum cliente cadastrado</td></tr>';
         return;
     }
     
+    const isViewer = (window.userRole || '').toLowerCase() === 'viewer';
     clientes.forEach(cliente => {
-        // Debug: verificar se razaoSocial existe
         if (!cliente.razaoSocial && cliente.razao_social) {
-            console.warn('Cliente com razao_social (snake_case) encontrado, convertendo:', cliente);
             cliente.razaoSocial = cliente.razao_social;
         }
-        
+        const acoes = isViewer ? '<span class="text-gray-400 text-sm">—</span>' : `
+            <button onclick="editarCliente(${cliente.id})" class="btn-icon text-green-600 hover:text-green-800 mr-3 transition-all duration-300" title="Editar cliente">
+                <i class="fas fa-edit"></i> Editar
+            </button>
+            <button onclick="excluirCliente(${cliente.id})" class="btn-icon text-red-600 hover:text-red-800 transition-all duration-300" title="Excluir cliente">
+                <i class="fas fa-trash"></i> Excluir
+            </button>
+        `;
         const row = document.createElement('tr');
         row.innerHTML = `
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.id || ''}</td>
@@ -237,14 +243,8 @@ async function carregarClientes() {
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.razaoSocial || cliente.razao_social || 'N/A'}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.cnpj || ''}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.cidade || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">
-                <button onclick="editarCliente(${cliente.id})" class="btn-icon text-green-600 hover:text-green-800 mr-3 transition-all duration-300" title="Editar cliente">
-                    <i class="fas fa-edit"></i> Editar
-                </button>
-                <button onclick="excluirCliente(${cliente.id})" class="btn-icon text-red-600 hover:text-red-800 transition-all duration-300" title="Excluir cliente">
-                    <i class="fas fa-trash"></i> Excluir
-                </button>
-            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">${cliente.createdBy ? `Lançado por: ${cliente.createdBy}` : '—'}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">${acoes}</td>
         `;
         tabela.appendChild(row);
     });
@@ -710,6 +710,15 @@ async function carregarProdutos() {
         const corTexto = estaEsgotado ? 'text-red-700 font-semibold' : 'text-gray-900';
         const statusTexto = estaEsgotado ? '<span class="px-2 py-1 bg-red-600 text-white text-xs font-bold rounded">ESGOTADO</span>' : '<span class="px-2 py-1 bg-green-600 text-white text-xs font-semibold rounded">DISPONÍVEL</span>';
         const estoqueTexto = estaEsgotado ? `<span class="text-red-700 font-bold">0</span>` : `<span class="text-gray-900">${estoqueDisponivel}</span>`;
+        const isViewer = (window.userRole || '').toLowerCase() === 'viewer';
+        const acoesProd = isViewer ? '<span class="text-gray-400 text-sm">—</span>' : `
+            <button onclick="editarProduto(${produto.id})" class="btn-icon text-green-600 hover:text-green-800 mr-3 transition-all duration-300" title="Editar produto">
+                <i class="fas fa-edit"></i> Editar
+            </button>
+            <button onclick="excluirProduto(${produto.id})" class="btn-icon text-red-600 hover:text-red-800 transition-all duration-300" title="Excluir produto">
+                <i class="fas fa-trash"></i> Excluir
+            </button>
+        `;
         
         row.innerHTML = `
             <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}">${produto.id || ''}</td>
@@ -730,12 +739,7 @@ async function carregarProdutos() {
                 ${statusTexto}
             </td>
             <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">
-                <button onclick="editarProduto(${produto.id})" class="btn-icon text-green-600 hover:text-green-800 mr-3 transition-all duration-300" title="Editar produto">
-                    <i class="fas fa-edit"></i> Editar
-                </button>
-                <button onclick="excluirProduto(${produto.id})" class="btn-icon text-red-600 hover:text-red-800 transition-all duration-300" title="Excluir produto">
-                    <i class="fas fa-trash"></i> Excluir
-                </button>
+                ${acoesProd}
             </td>
         `;
         tabela.appendChild(row);
@@ -1217,34 +1221,34 @@ async function carregarVendas() {
     tabela.innerHTML = '';
     
     if (vendas.length === 0) {
-        tabela.innerHTML = '<tr><td colspan="10" class="px-4 py-4 text-center text-gray-500">Nenhuma venda registrada</td></tr>';
+        tabela.innerHTML = '<tr><td colspan="11" class="px-4 py-4 text-center text-gray-500">Nenhuma venda registrada</td></tr>';
         return;
     }
     
     const clientes = await Storage.getClientes();
     const produtos = await Storage.getProdutos();
+    const isViewer = (window.userRole || '').toLowerCase() === 'viewer';
     
     vendas.forEach(venda => {
-        // Debug: verificar se campos estão corretos
-        if (!venda.clienteId && venda.cliente_id) {
-            console.warn('Venda com cliente_id (snake_case) encontrada, convertendo:', venda);
-            venda.clienteId = venda.cliente_id;
-        }
-        if (!venda.precoVenda && venda.preco_venda) {
-            venda.precoVenda = venda.preco_venda;
-        }
-        if (!venda.totalVenda && venda.total_venda) {
-            venda.totalVenda = venda.total_venda;
-        }
-        if (!venda.empresaFaturadora && venda.empresa_faturadora) {
-            venda.empresaFaturadora = venda.empresa_faturadora;
-        }
-        if (!venda.precoCusto && venda.preco_custo) {
-            venda.precoCusto = venda.preco_custo;
-        }
+        if (!venda.clienteId && venda.cliente_id) venda.clienteId = venda.cliente_id;
+        if (!venda.precoVenda && venda.preco_venda) venda.precoVenda = venda.preco_venda;
+        if (!venda.totalVenda && venda.total_venda) venda.totalVenda = venda.total_venda;
+        if (!venda.empresaFaturadora && venda.empresa_faturadora) venda.empresaFaturadora = venda.empresa_faturadora;
+        if (!venda.precoCusto && venda.preco_custo) venda.precoCusto = venda.preco_custo;
         
         const cliente = clientes.find(c => c.id === venda.clienteId || c.id === venda.cliente_id);
         const clienteNome = cliente ? cliente.nome : 'Cliente não encontrado';
+        const acoes = isViewer ? '<span class="text-gray-400 text-sm">—</span>' : `
+            <button onclick="editarVenda(${venda.id})" class="btn-icon text-green-600 hover:text-green-800 mr-2 transition-all duration-300" title="Editar venda">
+                <i class="fas fa-edit"></i> Editar
+            </button>
+            <button onclick="excluirVenda(${venda.id})" class="btn-icon text-red-600 hover:text-red-800 mr-2 transition-all duration-300" title="Excluir venda">
+                <i class="fas fa-trash"></i> Excluir
+            </button>
+            <button onclick="imprimirRecibo(${venda.id})" class="btn-icon text-blue-600 hover:text-blue-800 no-print font-medium transition-all duration-300" title="Imprimir Recibo">
+                <i class="fas fa-print"></i> Recibo
+            </button>
+        `;
         
         const row = document.createElement('tr');
         row.innerHTML = `
@@ -1257,17 +1261,8 @@ async function carregarVendas() {
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${(venda.totalVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm ${(venda.lucro || 0) >= 0 ? 'lucro-positivo' : 'lucro-negativo'}">${(venda.lucro || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${formatarData(venda.data || '')}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">
-                <button onclick="editarVenda(${venda.id})" class="btn-icon text-green-600 hover:text-green-800 mr-2 transition-all duration-300" title="Editar venda">
-                    <i class="fas fa-edit"></i> Editar
-                </button>
-                <button onclick="excluirVenda(${venda.id})" class="btn-icon text-red-600 hover:text-red-800 mr-2 transition-all duration-300" title="Excluir venda">
-                    <i class="fas fa-trash"></i> Excluir
-                </button>
-                <button onclick="imprimirRecibo(${venda.id})" class="btn-icon text-blue-600 hover:text-blue-800 no-print font-medium transition-all duration-300" title="Imprimir Recibo">
-                    <i class="fas fa-print"></i> Recibo
-                </button>
-            </td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">${venda.createdBy ? `Lançado por: ${venda.createdBy}` : '—'}</td>
+            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">${acoes}</td>
         `;
         tabela.appendChild(row);
     });
@@ -1781,7 +1776,79 @@ function limparFormVenda() {
 // DASHBOARD
 // ============================================
 
+let chartUltimos7Dias = null;
+let chartTopProdutos = null;
+
+async function atualizarDashboardKPIsEGraficos() {
+    const elFaturamento = document.getElementById('kpiFaturamento');
+    const elTotalVendas = document.getElementById('kpiTotalVendas');
+    const elTicketMedio = document.getElementById('kpiTicketMedio');
+    const canvas7 = document.getElementById('chartUltimos7Dias');
+    const canvasTop = document.getElementById('chartTopProdutos');
+    if (!elFaturamento || !canvas7) return;
+    try {
+        const r = await fetch('/api/dashboard', { credentials: 'same-origin' });
+        if (r.status === 401) { window.location.href = '/login'; return; }
+        if (!r.ok) throw new Error('Erro ao carregar dashboard');
+        const d = await r.json();
+        const resumo = d.resumo || {};
+        elFaturamento.textContent = (resumo.faturamentoMes ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        elTotalVendas.textContent = (resumo.totalVendas ?? 0).toLocaleString('pt-BR');
+        elTicketMedio.textContent = (resumo.ticketMedio ?? 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+        const ultimos7 = d.ultimos7Dias || [];
+        const topProd = d.topProdutos || [];
+        if (typeof Chart !== 'undefined') {
+            if (chartUltimos7Dias) { chartUltimos7Dias.destroy(); chartUltimos7Dias = null; }
+            if (chartTopProdutos) { chartTopProdutos.destroy(); chartTopProdutos = null; }
+            chartUltimos7Dias = new Chart(canvas7, {
+                type: 'line',
+                data: {
+                    labels: ultimos7.map(x => x.label),
+                    datasets: [{
+                        label: 'Valor (R$)',
+                        data: ultimos7.map(x => x.valor),
+                        borderColor: '#2d5a27',
+                        backgroundColor: 'rgba(45, 90, 39, 0.1)',
+                        fill: true,
+                        tension: 0.3
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { beginAtZero: true, ticks: { callback: v => 'R$ ' + v.toLocaleString('pt-BR') } }
+                    }
+                }
+            });
+            const cores = ['#2d5a27', '#4a7c3a', '#6b8e23', '#8fbc8f', '#9acd32', '#adff2f', '#7cfc00', '#00fa9a', '#3cb371', '#2e8b57'];
+            chartTopProdutos = new Chart(canvasTop, {
+                type: 'doughnut',
+                data: {
+                    labels: topProd.map(x => x.label),
+                    datasets: [{
+                        data: topProd.map(x => x.valor),
+                        backgroundColor: topProd.map((_, i) => cores[i % cores.length]),
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'right' }
+                    }
+                }
+            });
+        }
+    } catch (e) {
+        console.warn('Dashboard KPIs/gráficos:', e);
+    }
+}
+
 async function atualizarDashboard() {
+    await atualizarDashboardKPIsEGraficos();
     await atualizarVendasPorCliente();
     await atualizarVolumePorProduto();
     await atualizarLucroPorMes();
@@ -2477,7 +2544,8 @@ function fecharModalHistoricoProduto() {
 async function carregarHistoricoProduto(nomeProduto) {
     try {
         // Buscar vendas do produto via API
-        const response = await fetch(`/api/produtos/historico?nome=${encodeURIComponent(nomeProduto)}`);
+        const response = await fetch(`/api/produtos/historico?nome=${encodeURIComponent(nomeProduto)}`, { credentials: 'same-origin' });
+        if (response.status === 401) { window.location.href = '/login'; return; }
         if (!response.ok) {
             throw new Error('Erro ao carregar histórico');
         }
@@ -2679,7 +2747,8 @@ document.addEventListener('click', (e) => {
 async function carregarHistoricoCliente(clienteId) {
     try {
         // Buscar vendas do cliente via API
-        const response = await fetch(`/api/clientes/${clienteId}/vendas`);
+        const response = await fetch(`/api/clientes/${clienteId}/vendas`, { credentials: 'same-origin' });
+        if (response.status === 401) { window.location.href = '/login'; return; }
         if (!response.ok) {
             throw new Error('Erro ao carregar histórico');
         }
@@ -2899,8 +2968,26 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('produtoDataChegada').value = new Date().toISOString().split('T')[0];
     document.getElementById('vendaData').value = new Date().toISOString().split('T')[0];
     
-    // Verificar se servidor está rodando primeiro
     await verificarServidor();
+    
+    // Usuário logado: /api/me (role, username) para RBAC e UI
+    try {
+        const me = await fetch('/api/me', { credentials: 'same-origin' }).then(r => {
+            if (r.status === 401) { window.location.href = '/login'; return null; }
+            return r.ok ? r.json() : null;
+        });
+        if (me) {
+            window.userRole = (me.role || 'editor').toLowerCase();
+            window.userName = me.username || '';
+            const navAdmin = document.getElementById('navAdmin');
+            if (navAdmin && window.userRole === 'admin') navAdmin.classList.remove('hidden');
+            if (window.userRole === 'viewer') {
+                document.querySelectorAll('[data-viewer-hide]').forEach(el => { el.style.display = 'none'; });
+            }
+        }
+    } catch (e) {
+        console.warn('Não foi possível carregar /api/me:', e);
+    }
     
     // Garantir que showSection está disponível globalmente
     if (typeof window.showSection === 'undefined') {

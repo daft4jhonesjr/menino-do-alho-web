@@ -5,43 +5,249 @@ Servidor Flask para Menino do Alho
 API REST para gerenciar Clientes, Produtos e Vendas
 """
 
-from flask import Flask, request, jsonify, send_from_directory
+from flask import Flask, request, jsonify, send_from_directory, render_template, redirect, url_for
 from flask_cors import CORS
+from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
+from werkzeug.security import generate_password_hash, check_password_hash
+from functools import wraps
 import sqlite3
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import re
 
-app = Flask(__name__, static_folder='.', static_url_path='')
+app = Flask(__name__, static_folder='.', static_url_path='', template_folder='templates')
 CORS(app)  # Permitir requisições do frontend
 
-# Caminho do banco de dados
-DB_PATH = 'menino_do_alho.db'
+# Chave secreta para sessões (use variável de ambiente em produção)
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY', 'menino-do-alho-secret-key-trocar-em-producao')
+
+# Código de convite para cadastro (use variável de ambiente em produção)
+CODIGO_CONVITE = os.environ.get('CODIGO_CONVITE', 'ALHO2026')
+
+# -----------------------------------------------------------------------------
+# Banco de dados: SQLite (local) ou PostgreSQL (Render)
+# -----------------------------------------------------------------------------
+
+DATABASE_URL = os.environ.get('DATABASE_URL')
+IS_POSTGRES = bool(DATABASE_URL)
+
+if IS_POSTGRES:
+    import psycopg2
+    from psycopg2.extras import RealDictCursor
+
+    # Render normalmente fornece DATABASE_URL como postgres://...; psycopg2 aceita, mas padronizamos.
+    if DATABASE_URL.startswith('postgres://'):
+        DATABASE_URL = DATABASE_URL.replace('postgres://', 'postgresql://', 1)
+
+    print("Conectado ao PostgreSQL!")
+else:
+    # Caminho do banco SQLite local
+    DB_PATH = 'database.db'
+
+
+def _adapt_sql(sql: str) -> str:
+    """Converte placeholders para o banco atual. SQLite usa '?', Postgres usa '%s'."""
+    if IS_POSTGRES:
+        # Observação: assume que '?' só é usado como placeholder (padrão deste projeto).
+        return sql.replace('?', '%s')
+    return sql
+
+
+def get_db_connection():
+    """Obter conexão com o banco de dados (PostgreSQL ou SQLite)."""
+    if IS_POSTGRES:
+        conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
+        return conn
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def db_execute(conn, sql: str, params=None, fetchone=False, fetchall=False):
+    """Executa SQL com compatibilidade de placeholders."""
+    params = params or ()
+    cur = conn.cursor()
+    cur.execute(_adapt_sql(sql), params)
+    if fetchone:
+        row = cur.fetchone()
+        return row
+    if fetchall:
+        rows = cur.fetchall()
+        return rows
+    return None
+
+
+def db_insert_returning_id(conn, sql: str, params=None) -> int:
+    """Executa INSERT e retorna o id gerado (SQLite lastrowid / Postgres RETURNING)."""
+    params = params or ()
+    cur = conn.cursor()
+    if IS_POSTGRES:
+        cur.execute(_adapt_sql(sql) + " RETURNING id", params)
+        row = cur.fetchone()
+        return int(row['id'])
+    cur.execute(sql, params)
+    return int(cur.lastrowid)
+
+# -----------------------------------------------------------------------------
+# Modelo User (Flask-Login)
+# -----------------------------------------------------------------------------
+
+class User(UserMixin):
+    def __init__(self, id, username, password_hash, role='editor'):
+        self.id = id
+        self.username = username
+        self.password_hash = password_hash
+        self.role = (role or 'editor').lower()
+
+    @staticmethod
+    def get_by_id(user_id):
+        conn = get_db_connection()
+        row = db_execute(conn, 'SELECT id, username, password_hash, role FROM usuarios WHERE id = ?', (user_id,), fetchone=True)
+        conn.close()
+        if row is None:
+            return None
+        r = dict(row) if not IS_POSTGRES else row
+        return User(r['id'], r['username'], r['password_hash'], r.get('role'))
+
+    @staticmethod
+    def get_by_username(username):
+        conn = get_db_connection()
+        row = db_execute(conn, 'SELECT id, username, password_hash, role FROM usuarios WHERE username = ?', (username,), fetchone=True)
+        conn.close()
+        if row is None:
+            return None
+        r = dict(row) if not IS_POSTGRES else row
+        return User(r['id'], r['username'], r['password_hash'], r.get('role'))
+
+    @staticmethod
+    def get_all():
+        conn = get_db_connection()
+        rows = db_execute(conn, 'SELECT id, username, role FROM usuarios ORDER BY id', fetchall=True)
+        conn.close()
+        out = []
+        for r in rows or []:
+            d = dict(r) if not IS_POSTGRES else r
+            out.append({'id': d['id'], 'username': d['username'], 'role': d.get('role') or 'editor'})
+        return out
+
+    @staticmethod
+    def update_role(user_id, role):
+        conn = get_db_connection()
+        db_execute(conn, 'UPDATE usuarios SET role = ? WHERE id = ?', (role, user_id))
+        conn.commit()
+        conn.close()
+
+    @staticmethod
+    def get_profile(user_id):
+        conn = get_db_connection()
+        row = db_execute(conn, 'SELECT id, username, role, email FROM usuarios WHERE id = ?', (user_id,), fetchone=True)
+        conn.close()
+        if row is None:
+            return None
+        d = dict(row) if not IS_POSTGRES else row
+        return {'username': d['username'], 'role': d.get('role') or 'editor', 'email': d.get('email') or ''}
+
+    @staticmethod
+    def update_profile(user_id, email=None, password_hash=None):
+        conn = get_db_connection()
+        cur = conn.cursor()
+        updates, params = [], []
+        if email is not None:
+            updates.append('email = ?')
+            params.append((email or '').strip() or None)
+        if password_hash is not None:
+            updates.append('password_hash = ?')
+            params.append(password_hash)
+        if updates:
+            params.append(user_id)
+            cur.execute(_adapt_sql('UPDATE usuarios SET ' + ', '.join(updates) + ' WHERE id = ?'), params)
+        conn.commit()
+        conn.close()
+
+# -----------------------------------------------------------------------------
+# LoginManager
+# -----------------------------------------------------------------------------
+
+login_manager = LoginManager()
+login_manager.init_app(app)
+login_manager.login_view = 'login'
+login_manager.login_message = 'Faça login para acessar o sistema.'
+
+@login_manager.user_loader
+def load_user(user_id):
+    return User.get_by_id(int(user_id))
+
+@login_manager.unauthorized_handler
+def unauthorized():
+    """Para rotas /api/* retornar 401 JSON; para o resto, redirecionar para login."""
+    if request.path.startswith('/api/'):
+        return jsonify({'error': 'Não autorizado', 'login_required': True}), 401
+    return redirect(url_for('login'))
+
+def require_role(*roles):
+    """Decorador: só permite acesso se current_user.role estiver em roles."""
+    def decorator(f):
+        @wraps(f)
+        def inner(*args, **kwargs):
+            if not current_user.is_authenticated:
+                if request.path.startswith('/api/'):
+                    return jsonify({'error': 'Não autorizado', 'login_required': True}), 401
+                return redirect(url_for('login'))
+            r = (current_user.role or 'editor').lower()
+            if r not in [s.lower() for s in roles]:
+                if request.path.startswith('/api/'):
+                    return jsonify({'error': 'Acesso negado. Permissão insuficiente.'}), 403
+                return redirect(url_for('index'))
+            return f(*args, **kwargs)
+        return inner
+    return decorator
+
+def require_can_edit(f):
+    """Decorador: viewer não pode criar/editar/excluir."""
+    @wraps(f)
+    def inner(*args, **kwargs):
+        if not current_user.is_authenticated:
+            if request.path.startswith('/api/'):
+                return jsonify({'error': 'Não autorizado', 'login_required': True}), 401
+            return redirect(url_for('login'))
+        r = (current_user.role or 'editor').lower()
+        if r == 'viewer':
+            if request.path.startswith('/api/'):
+                return jsonify({'error': 'Acesso negado. Visualizadores não podem alterar dados.'}), 403
+            return jsonify({'error': 'Acesso negado. Visualizadores não podem alterar dados.'}), 403
+        return f(*args, **kwargs)
+    return inner
 
 def init_db():
-    """Inicializar banco de dados SQLite - Cria tabelas se não existirem"""
+    """Inicializar banco de dados (SQLite/PostgreSQL) - Cria tabelas se não existirem"""
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = get_db_connection()
         cursor = conn.cursor()
+
+        if IS_POSTGRES:
+            id_pk = "SERIAL PRIMARY KEY"
+        else:
+            id_pk = "INTEGER PRIMARY KEY AUTOINCREMENT"
         
         # Tabela de Clientes
-        cursor.execute('''
+        cursor.execute(_adapt_sql(f'''
             CREATE TABLE IF NOT EXISTS clientes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_pk},
                 nome TEXT NOT NULL,
                 razao_social TEXT NOT NULL,
                 cnpj TEXT NOT NULL,
                 cidade TEXT NOT NULL,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                created_by TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        '''))
         
         # Tabela de Produtos (Entradas)
-        cursor.execute('''
+        cursor.execute(_adapt_sql(f'''
             CREATE TABLE IF NOT EXISTS produtos (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_pk},
                 tipo TEXT NOT NULL,
                 nacionalidade TEXT NOT NULL,
                 marca TEXT NOT NULL,
@@ -53,15 +259,15 @@ def init_db():
                 data_chegada DATE NOT NULL,
                 caminhoneiro TEXT,
                 fornecedor TEXT NOT NULL,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        '''))
         
         # Tabela de Vendas
-        cursor.execute('''
+        cursor.execute(_adapt_sql(f'''
             CREATE TABLE IF NOT EXISTS vendas (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                id {id_pk},
                 cliente_id INTEGER NOT NULL,
                 nf TEXT NOT NULL,
                 produto TEXT NOT NULL,
@@ -72,16 +278,49 @@ def init_db():
                 data DATE NOT NULL,
                 empresa_faturadora TEXT NOT NULL,
                 preco_custo REAL,
-                created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (cliente_id) REFERENCES clientes(id)
+                created_by TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
-        ''')
+        '''))
+        
+        # Tabela de Usuários (autenticação)
+        cursor.execute(_adapt_sql(f'''
+            CREATE TABLE IF NOT EXISTS usuarios (
+                id {id_pk},
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                role TEXT DEFAULT 'editor',
+                email TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        '''))
+        
+        # Migrações: adicionar colunas se não existirem (bancos antigos)
+        if IS_POSTGRES:
+            for alter_sql in [
+                "ALTER TABLE clientes ADD COLUMN IF NOT EXISTS created_by TEXT",
+                "ALTER TABLE vendas ADD COLUMN IF NOT EXISTS created_by TEXT",
+                "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS role TEXT DEFAULT 'editor'",
+                "ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS email TEXT",
+            ]:
+                cursor.execute(alter_sql)
+        else:
+            for alter_sql in [
+                "ALTER TABLE clientes ADD COLUMN created_by TEXT",
+                "ALTER TABLE vendas ADD COLUMN created_by TEXT",
+                "ALTER TABLE usuarios ADD COLUMN role TEXT DEFAULT 'editor'",
+                "ALTER TABLE usuarios ADD COLUMN email TEXT",
+            ]:
+                try:
+                    cursor.execute(alter_sql)
+                except sqlite3.OperationalError:
+                    pass  # coluna já existe
         
         # Criar índices
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_cliente ON vendas(cliente_id)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_produto ON vendas(produto)')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_vendas_data ON vendas(data)')
+        cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_vendas_cliente ON vendas(cliente_id)'))
+        cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_vendas_produto ON vendas(produto)'))
+        cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_vendas_data ON vendas(data)'))
         
         conn.commit()
         conn.close()
@@ -96,17 +335,103 @@ with app.app_context():
     print("🔧 Inicializando banco de dados...")
     init_db()
 
-def get_db_connection():
-    """Obter conexão com o banco de dados"""
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    return conn
+# ============================================
+# ROTAS DE AUTENTICAÇÃO (sem @login_required)
+# ============================================
+
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+    """Página de login e validação"""
+    if current_user.is_authenticated:
+        return redirect(url_for('index'))
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or request.form
+        username = (data.get('username') or '').strip()
+        password = data.get('password') or ''
+        if not username or not password:
+            if request.is_json:
+                return jsonify({'error': 'Usuário e senha são obrigatórios.'}), 400
+            return render_template('login.html', error='Usuário e senha são obrigatórios.')
+        user = User.get_by_username(username)
+        if user is None or not check_password_hash(user.password_hash, password):
+            if request.is_json:
+                return jsonify({'error': 'Usuário ou senha incorretos.'}), 401
+            return render_template('login.html', error='Usuário ou senha incorretos.')
+        login_user(user)
+        if request.is_json:
+            return jsonify({'success': True, 'redirect': url_for('index')}), 200
+        return redirect(url_for('index'))
+    return render_template('login.html')
+
+@app.route('/logout')
+def logout():
+    """Encerrar sessão e redirecionar para login"""
+    logout_user()
+    return redirect(url_for('login'))
+
+@app.route('/register', methods=['GET', 'POST'])
+def register():
+    """Página de cadastro com validação por código de convite"""
+    if current_user.is_authenticated:
+        return redirect(url_for('index'))
+    if request.method == 'POST':
+        data = request.form
+        username = (data.get('username') or '').strip()
+        password = data.get('password') or ''
+        codigo_convite = (data.get('codigo_convite') or '').strip()
+        if not codigo_convite:
+            return render_template('register.html', error='Código de convite é obrigatório.', username=username)
+        if codigo_convite != CODIGO_CONVITE:
+            return render_template('register.html',
+                error='Código de convite inválido. Peça autorização ao administrador.',
+                username=username)
+        if not username:
+            return render_template('register.html', error='Usuário é obrigatório.')
+        if not password:
+            return render_template('register.html', error='Senha é obrigatória.', username=username)
+        confirm_password = data.get('confirm_password') or ''
+        if password != confirm_password:
+            return render_template('register.html',
+                error='As senhas não coincidem. Tente novamente.',
+                username=username)
+        if User.get_by_username(username) is not None:
+            return render_template('register.html', error='Este usuário já está em uso. Escolha outro.', username=username)
+        pw_hash = generate_password_hash(password)
+        conn = get_db_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute(_adapt_sql('INSERT INTO usuarios (username, password_hash, role) VALUES (?, ?, ?)'), (username, pw_hash, 'editor'))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            conn.close()
+            return render_template('register.html', error='Este usuário já está em uso. Escolha outro.', username=username)
+        conn.close()
+        return redirect(url_for('login'))
+    return render_template('register.html')
+
+@app.route('/api/me', methods=['GET'])
+@login_required
+def api_me():
+    """Retorna dados do usuário logado (username, role) para o frontend."""
+    return jsonify({
+        'username': current_user.username,
+        'role': (current_user.role or 'editor').lower()
+    }), 200
+
+@app.route('/setup-admin-master')
+@login_required
+def setup_admin_master():
+    """Rota temporária: torna o usuário atual admin. Use para promover o primeiro admin."""
+    User.update_role(current_user.id, 'admin')
+    return redirect(url_for('index'))
 
 # ============================================
 # ROTAS DE CLIENTES
 # ============================================
 
 @app.route('/api/clientes', methods=['GET'])
+@login_required
 def get_clientes():
     """Obter todos os clientes"""
     try:
@@ -116,8 +441,8 @@ def get_clientes():
         clientes = []
         for row in cursor.fetchall():
             cliente = dict(row)
-            # Converter nomes de colunas para formato camelCase
             cliente['razaoSocial'] = cliente.pop('razao_social')
+            cliente['createdBy'] = cliente.pop('created_by', None)
             clientes.append(cliente)
         conn.close()
         return jsonify(clientes), 200
@@ -125,27 +450,28 @@ def get_clientes():
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/clientes', methods=['POST'])
+@login_required
+@require_can_edit
 def create_cliente():
     """Criar novo cliente"""
     try:
         data = request.json
         conn = get_db_connection()
-        cursor = conn.cursor()
-        
-        cursor.execute('''
-            INSERT INTO clientes (nome, razao_social, cnpj, cidade)
-            VALUES (?, ?, ?, ?)
-        ''', (data['nome'], data['razaoSocial'], data['cnpj'], data['cidade']))
-        
-        cliente_id = cursor.lastrowid
+        created_by = current_user.username if current_user.is_authenticated else None
+        cliente_id = db_insert_returning_id(
+            conn,
+            "INSERT INTO clientes (nome, razao_social, cnpj, cidade, created_by) VALUES (?, ?, ?, ?, ?)",
+            (data['nome'], data['razaoSocial'], data['cnpj'], data['cidade'], created_by),
+        )
         conn.commit()
         conn.close()
-        
         return jsonify({'id': cliente_id, 'message': 'Cliente criado com sucesso'}), 201
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/clientes/<int:cliente_id>', methods=['PUT'])
+@login_required
+@require_can_edit
 def update_cliente(cliente_id):
     """Atualizar cliente"""
     try:
@@ -168,6 +494,8 @@ def update_cliente(cliente_id):
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/clientes/<int:cliente_id>', methods=['DELETE'])
+@login_required
+@require_can_edit
 def delete_cliente(cliente_id):
     """Excluir cliente"""
     try:
@@ -182,6 +510,7 @@ def delete_cliente(cliente_id):
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/clientes/<int:cliente_id>/vendas', methods=['GET'])
+@login_required
 def get_vendas_cliente(cliente_id):
     """Obter todas as vendas de um cliente específico"""
     try:
@@ -198,12 +527,12 @@ def get_vendas_cliente(cliente_id):
         vendas = []
         for row in cursor.fetchall():
             venda = dict(row)
-            # Converter nomes de colunas para formato camelCase
             venda['clienteId'] = venda.pop('cliente_id')
             venda['precoVenda'] = venda.pop('preco_venda')
             venda['totalVenda'] = venda.pop('total_venda')
             venda['empresaFaturadora'] = venda.pop('empresa_faturadora')
             venda['precoCusto'] = venda.pop('preco_custo', 0)
+            venda['createdBy'] = venda.pop('created_by', None)
             vendas.append(venda)
         
         conn.close()
@@ -212,6 +541,7 @@ def get_vendas_cliente(cliente_id):
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/produtos/historico', methods=['GET'])
+@login_required
 def get_historico_produto():
     """Obter histórico completo de um produto (entradas e vendas)"""
     try:
@@ -256,6 +586,7 @@ def get_historico_produto():
             venda['empresaFaturadora'] = venda.pop('empresa_faturadora')
             venda['precoCusto'] = venda.pop('preco_custo', 0)
             venda['clienteNome'] = venda.pop('cliente_nome', 'Cliente não encontrado')
+            venda['createdBy'] = venda.pop('created_by', None)
             
             total_vendido += venda.get('quantidade', 0)
             vendas.append(venda)
@@ -278,6 +609,8 @@ def get_historico_produto():
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/clientes/importar', methods=['POST'])
+@login_required
+@require_can_edit
 def importar_clientes():
     """Importar lista de clientes (verificar CNPJ duplicado)"""
     try:
@@ -289,6 +622,7 @@ def importar_clientes():
         
         conn = get_db_connection()
         cursor = conn.cursor()
+        created_by = current_user.username if current_user.is_authenticated else None
         
         criados = 0
         atualizados = 0
@@ -301,20 +635,15 @@ def importar_clientes():
                 cnpj = cliente_data.get('cnpj', '').strip()
                 cidade = cliente_data.get('cidade', '').strip()
                 
-                # Validar campos obrigatórios
                 if not nome or not razao_social or not cnpj or not cidade:
                     erros.append(f'Linha {idx + 1}: Campos obrigatórios vazios')
                     continue
                 
-                # Limpar CNPJ (remover formatação para comparação)
                 cnpj_limpo = re.sub(r'\D', '', cnpj)
-                
-                # Verificar se CNPJ já existe
                 cursor.execute('SELECT id FROM clientes WHERE REPLACE(REPLACE(REPLACE(REPLACE(cnpj, ".", ""), "/", ""), "-", ""), " ", "") = ?', (cnpj_limpo,))
                 cliente_existente = cursor.fetchone()
                 
                 if cliente_existente:
-                    # Atualizar cliente existente
                     cliente_id = cliente_existente['id']
                     cursor.execute('''
                         UPDATE clientes 
@@ -323,11 +652,10 @@ def importar_clientes():
                     ''', (nome, razao_social, cidade, cliente_id))
                     atualizados += 1
                 else:
-                    # Criar novo cliente
                     cursor.execute('''
-                        INSERT INTO clientes (nome, razao_social, cnpj, cidade)
-                        VALUES (?, ?, ?, ?)
-                    ''', (nome, razao_social, cnpj, cidade))
+                        INSERT INTO clientes (nome, razao_social, cnpj, cidade, created_by)
+                        VALUES (?, ?, ?, ?, ?)
+                    ''', (nome, razao_social, cnpj, cidade, created_by))
                     criados += 1
                     
             except Exception as e:
@@ -352,6 +680,7 @@ def importar_clientes():
 # ============================================
 
 @app.route('/api/produtos', methods=['GET'])
+@login_required
 def get_produtos():
     """Obter todos os produtos"""
     try:
@@ -371,25 +700,25 @@ def get_produtos():
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/produtos', methods=['POST'])
+@login_required
+@require_can_edit
 def create_produto():
     """Criar novo produto"""
     try:
         data = request.json
         conn = get_db_connection()
-        cursor = conn.cursor()
-        
-        cursor.execute('''
-            INSERT INTO produtos (tipo, nacionalidade, marca, tamanho, nome,
+        produto_id = db_insert_returning_id(
+            conn,
+            '''INSERT INTO produtos (tipo, nacionalidade, marca, tamanho, nome,
                                 preco_custo, quantidade, total, data_chegada,
                                 caminhoneiro, fornecedor)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            data['tipo'], data['nacionalidade'], data['marca'], data['tamanho'],
-            data['nome'], data['precoCusto'], data['quantidade'], data['total'],
-            data['dataChegada'], data.get('caminhoneiro', ''), data['fornecedor']
-        ))
-        
-        produto_id = cursor.lastrowid
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            (
+                data['tipo'], data['nacionalidade'], data['marca'], data['tamanho'],
+                data['nome'], data['precoCusto'], data['quantidade'], data['total'],
+                data['dataChegada'], data.get('caminhoneiro', ''), data['fornecedor']
+            ),
+        )
         conn.commit()
         conn.close()
         
@@ -398,6 +727,8 @@ def create_produto():
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/produtos/<int:produto_id>', methods=['PUT'])
+@login_required
+@require_can_edit
 def update_produto(produto_id):
     """Atualizar produto"""
     try:
@@ -426,6 +757,8 @@ def update_produto(produto_id):
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/produtos/<int:produto_id>', methods=['DELETE'])
+@login_required
+@require_can_edit
 def delete_produto(produto_id):
     """Excluir produto"""
     try:
@@ -444,6 +777,7 @@ def delete_produto(produto_id):
 # ============================================
 
 @app.route('/api/vendas', methods=['GET'])
+@login_required
 def get_vendas():
     """Obter todas as vendas"""
     try:
@@ -453,12 +787,12 @@ def get_vendas():
         vendas = []
         for row in cursor.fetchall():
             venda = dict(row)
-            # Converter nomes de colunas para formato camelCase
             venda['clienteId'] = venda.pop('cliente_id')
             venda['precoVenda'] = venda.pop('preco_venda')
             venda['totalVenda'] = venda.pop('total_venda')
             venda['empresaFaturadora'] = venda.pop('empresa_faturadora')
             venda['precoCusto'] = venda.pop('preco_custo', 0)
+            venda['createdBy'] = venda.pop('created_by', None)
             vendas.append(venda)
         conn.close()
         return jsonify(vendas), 200
@@ -466,6 +800,8 @@ def get_vendas():
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/vendas', methods=['POST'])
+@login_required
+@require_can_edit
 def create_venda():
     """Criar nova venda"""
     try:
@@ -512,18 +848,18 @@ def create_venda():
                 'estoqueDisponivel': estoque_disponivel
             }), 400
         
-        # Criar venda se passar na validação
-        cursor.execute('''
-            INSERT INTO vendas (cliente_id, nf, produto, preco_venda, quantidade,
-                              total_venda, lucro, data, empresa_faturadora, preco_custo)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ''', (
-            data['clienteId'], data['nf'], data['produto'], data['precoVenda'],
-            data['quantidade'], data['totalVenda'], data['lucro'], data['data'],
-            data['empresaFaturadora'], data.get('precoCusto', 0)
-        ))
-        
-        venda_id = cursor.lastrowid
+        created_by = current_user.username if current_user.is_authenticated else None
+        venda_id = db_insert_returning_id(
+            conn,
+            '''INSERT INTO vendas (cliente_id, nf, produto, preco_venda, quantidade,
+                              total_venda, lucro, data, empresa_faturadora, preco_custo, created_by)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+            (
+                data['clienteId'], data['nf'], data['produto'], data['precoVenda'],
+                data['quantidade'], data['totalVenda'], data['lucro'], data['data'],
+                data['empresaFaturadora'], data.get('precoCusto', 0), created_by
+            ),
+        )
         conn.commit()
         conn.close()
         
@@ -532,6 +868,8 @@ def create_venda():
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/vendas/<int:venda_id>', methods=['PUT'])
+@login_required
+@require_can_edit
 def update_venda(venda_id):
     """Atualizar venda"""
     try:
@@ -599,6 +937,8 @@ def update_venda(venda_id):
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/vendas/<int:venda_id>', methods=['DELETE'])
+@login_required
+@require_can_edit
 def delete_venda(venda_id):
     """Excluir venda"""
     try:
@@ -617,6 +957,8 @@ def delete_venda(venda_id):
 # ============================================
 
 @app.route('/api/estoque/verificar', methods=['POST'])
+@login_required
+@require_can_edit
 def verificar_estoque():
     """Verificar estoque disponível de um produto"""
     try:
@@ -665,13 +1007,140 @@ def verificar_estoque():
         return jsonify({'error': str(e)}), 500
 
 # ============================================
+# DASHBOARD (KPIs e dados para gráficos)
+# ============================================
+
+@app.route('/api/dashboard', methods=['GET'])
+@login_required
+def api_dashboard():
+    """Retorna resumo (KPIs) e dados para gráficos (7 dias, top produtos)."""
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        hoje = datetime.now().strftime('%Y-%m-%d')
+        mes_inicio = datetime.now().replace(day=1).strftime('%Y-%m-%d')
+        
+        # KPIs do mês atual
+        cur.execute(_adapt_sql('''
+            SELECT COALESCE(SUM(total_venda), 0) as faturamento,
+                   COALESCE(COUNT(*), 0) as num_vendas,
+                   COALESCE(SUM(quantidade), 0) as qtd_vendida
+            FROM vendas
+            WHERE data >= ?
+        '''), (mes_inicio,))
+        row = cur.fetchone()
+        faturamento_mes = float(row['faturamento'] or 0)
+        num_vendas = int(row['num_vendas'] or 0)
+        qtd_vendida = int(row['qtd_vendida'] or 0)
+        ticket_medio = faturamento_mes / num_vendas if num_vendas else 0
+        
+        # Últimos 7 dias (valor R$ por dia)
+        ultimos_7 = []
+        for i in range(6, -1, -1):
+            d = datetime.now() - timedelta(days=i)
+            dia = d.strftime('%Y-%m-%d')
+            cur.execute(_adapt_sql('SELECT COALESCE(SUM(total_venda), 0) as tot FROM vendas WHERE data = ?'), (dia,))
+            tot = float(cur.fetchone()['tot'] or 0)
+            ultimos_7.append({'label': d.strftime('%d/%m'), 'valor': tot})
+        
+        # Top produtos (por faturamento)
+        cur.execute('''
+            SELECT produto, SUM(total_venda) as total
+            FROM vendas
+            GROUP BY produto
+            ORDER BY total DESC
+            LIMIT 10
+        ''')
+        top_produtos = [{'label': r['produto'], 'valor': float(r['total'])} for r in cur.fetchall()]
+        
+        conn.close()
+        return jsonify({
+            'resumo': {
+                'faturamentoMes': faturamento_mes,
+                'totalVendas': qtd_vendida,
+                'ticketMedio': ticket_medio
+            },
+            'ultimos7Dias': ultimos_7,
+            'topProdutos': top_produtos
+        }), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# ============================================
 # ROTA DE SAÚDE
 # ============================================
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
-    """Verificar saúde da API"""
+    """Verificar saúde da API (sem login para health checks do Render)"""
     return jsonify({'status': 'ok', 'message': 'API funcionando'}), 200
+
+# ============================================
+# PAINEL ADMIN (apenas role admin)
+# ============================================
+
+@app.route('/api/admin/users', methods=['GET'])
+@login_required
+@require_role('admin')
+def api_admin_list_users():
+    """Listar todos os usuários (admin only)."""
+    users = User.get_all()
+    return jsonify(users), 200
+
+@app.route('/api/admin/users/<int:user_id>', methods=['PUT'])
+@login_required
+@require_role('admin')
+def api_admin_update_user(user_id):
+    """Atualizar cargo de um usuário (admin only)."""
+    data = request.json
+    role = (data.get('role') or 'editor').strip().lower()
+    if role not in ('admin', 'editor', 'viewer'):
+        return jsonify({'error': 'Cargo inválido. Use: admin, editor ou viewer.'}), 400
+    User.update_role(user_id, role)
+    return jsonify({'message': 'Cargo atualizado com sucesso'}), 200
+
+@app.route('/admin/users')
+@login_required
+@require_role('admin')
+def admin_users():
+    """Página de gerenciamento de usuários (admin only)."""
+    return render_template('admin_users.html')
+
+def _perfil_data():
+    p = User.get_profile(current_user.id) or {}
+    p['roleLabel'] = {'admin': 'Admin', 'editor': 'Editor', 'viewer': 'Visualizador'}.get((p.get('role') or 'editor'), 'Editor')
+    return p
+
+# ============================================
+# PERFIL (Minha Conta)
+# ============================================
+
+@app.route('/perfil', methods=['GET', 'POST'])
+@login_required
+def perfil():
+    """Página e atualização de perfil (nome, cargo, e-mail, senha)."""
+    if request.method == 'POST':
+        data = request.form
+        email = (data.get('email') or '').strip()
+        senha_atual = data.get('senha_atual') or ''
+        nova_senha = data.get('nova_senha') or ''
+        confirmar_senha = data.get('confirmar_senha') or ''
+        
+        user = User.get_by_id(current_user.id)
+        if not user:
+            return render_template('profile.html', error='Usuário não encontrado.', profile=_perfil_data())
+        pw_hash = None
+        if nova_senha or confirmar_senha:
+            if nova_senha != confirmar_senha:
+                return render_template('profile.html', error='Nova senha e confirmação não coincidem.', profile=_perfil_data())
+            if len(nova_senha) < 4:
+                return render_template('profile.html', error='Nova senha deve ter pelo menos 4 caracteres.', profile=_perfil_data())
+            if not senha_atual or not check_password_hash(user.password_hash, senha_atual):
+                return render_template('profile.html', error='Senha atual incorreta.', profile=_perfil_data())
+            pw_hash = generate_password_hash(nova_senha)
+        User.update_profile(current_user.id, email=email, password_hash=pw_hash)
+        return redirect(url_for('perfil'))
+    return render_template('profile.html', profile=_perfil_data())
 
 # ============================================
 # ROTA PRINCIPAL (SERVE O INDEX.HTML)
@@ -679,11 +1148,13 @@ def health_check():
 # ============================================
 
 @app.route('/')
+@login_required
 def index():
     """Servir a página principal"""
     return send_from_directory('.', 'index.html')
 
 @app.route('/<path:path>')
+@login_required
 def serve_static(path):
     """Servir arquivos estáticos (JS, CSS, imagens, etc)"""
     # Não servir arquivos de API através desta rota
@@ -697,6 +1168,28 @@ def serve_static(path):
 
 # A inicialização já foi executada acima usando app.app_context()
 # As tabelas são criadas automaticamente quando o módulo é importado
+
+# ============================================
+# COMANDO CLI: criar_admin
+# ============================================
+
+@app.cli.command('criar-admin')
+def criar_admin():
+    """Cria usuário 'admin' com senha 'alho123' se não existir."""
+    with app.app_context():
+        init_db()  # Garantir que tabela usuarios existe
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(_adapt_sql("SELECT id FROM usuarios WHERE username = 'admin'"))
+    if cur.fetchone() is not None:
+        conn.close()
+        print("Usuário 'admin' já existe. Nada a fazer.")
+        return
+    pw_hash = generate_password_hash('alho123')
+    cur.execute(_adapt_sql("INSERT INTO usuarios (username, password_hash, role) VALUES ('admin', ?, 'admin')"), (pw_hash,))
+    conn.commit()
+    conn.close()
+    print("Usuário 'admin' criado com senha 'alho123'. Altere a senha após o primeiro login.")
 
 # ============================================
 # EXECUÇÃO LOCAL (apenas quando rodar diretamente)
