@@ -342,118 +342,47 @@ function formatarCNPJ(cnpj) {
 }
 
 // ============================================
-// MÓDULO DE IMPORTAÇÃO DE CLIENTES
+// MÓDULO DE IMPORTAÇÃO DE CLIENTES (upload CSV/Excel)
 // ============================================
 
-function abrirModalImportacao() {
-    const modal = document.getElementById('modalImportacao');
-    const textarea = document.getElementById('textareaImportacao');
-    const status = document.getElementById('importacaoStatus');
-    
-    if (modal) {
-        modal.classList.remove('hidden');
-        textarea.value = '';
-        status.classList.add('hidden');
-        status.innerHTML = '';
-        textarea.focus();
-    }
-}
-
-function fecharModalImportacao() {
-    const modal = document.getElementById('modalImportacao');
-    if (modal) {
-        modal.classList.add('hidden');
-    }
-}
-
-async function processarImportacao() {
-    const textarea = document.getElementById('textareaImportacao');
-    const status = document.getElementById('importacaoStatus');
-    const texto = textarea.value.trim();
-    
-    if (!texto) {
-        status.classList.remove('hidden');
-        status.innerHTML = '<p class="text-red-600 text-sm">⚠️ Por favor, cole os dados antes de importar.</p>';
-        return;
-    }
-    
-    // Processar texto: separar por linhas e depois por tabs
-    const linhas = texto.split(/\r?\n/).filter(linha => linha.trim());
-    
-    if (linhas.length === 0) {
-        status.classList.remove('hidden');
-        status.innerHTML = '<p class="text-red-600 text-sm">⚠️ Nenhum dado válido encontrado.</p>';
-        return;
-    }
-    
-    const clientes = [];
-    const erros = [];
-    
-    linhas.forEach((linha, index) => {
-        const colunas = linha.split(/\t/).map(col => col.trim());
-        
-        // Verificar se tem pelo menos 4 colunas (Nome, Razão Social, CNPJ, Cidade)
-        if (colunas.length < 4) {
-            erros.push(`Linha ${index + 1}: Dados incompletos (esperado: Nome, Razão Social, CNPJ, Cidade)`);
+function setupImportarArquivo() {
+    const form = document.getElementById('formImportarClientes');
+    const input = document.getElementById('inputImportarArquivo');
+    if (!form || !input) return;
+    form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const file = input.files && input.files[0];
+        if (!file) {
+            mostrarNotificacao('❌ Selecione um arquivo .csv ou .xlsx antes de importar.', 'error');
             return;
         }
-        
-        const [nome, razaoSocial, cnpj, cidade] = colunas;
-        
-        // Validar campos obrigatórios
-        if (!nome || !razaoSocial || !cnpj || !cidade) {
-            erros.push(`Linha ${index + 1}: Campos obrigatórios vazios`);
-            return;
+        const fd = new FormData(form);
+        try {
+            mostrarNotificacao('⏳ Importando...', 'info');
+            const r = await fetch('/api/clientes/importar', {
+                method: 'POST',
+                credentials: 'same-origin',
+                body: fd
+            });
+            if (r.status === 401) {
+                window.location.href = '/login';
+                return;
+            }
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) {
+                mostrarNotificacao('❌ Erro: ' + (data.error || r.statusText), 'error');
+                return;
+            }
+            let msg = `✅ ${data.criados || 0} criado(s), ${data.atualizados || 0} atualizado(s).`;
+            if (data.erros && data.erros.length) msg += ` ${data.erros.length} linha(s) com erro.`;
+            mostrarNotificacao(msg, 'success');
+            form.reset();
+            await carregarClientes();
+        } catch (e) {
+            console.error('Erro ao importar:', e);
+            mostrarNotificacao('❌ Erro ao importar: ' + (e.message || 'Falha na requisição.'), 'error');
         }
-        
-        // Formatar CNPJ (aplicar máscara se necessário)
-        const cnpjFormatado = formatarCNPJ(cnpj);
-        
-        clientes.push({
-            nome: nome,
-            razaoSocial: razaoSocial,
-            cnpj: cnpjFormatado,
-            cidade: cidade
-        });
     });
-    
-    if (clientes.length === 0) {
-        status.classList.remove('hidden');
-        status.innerHTML = `<p class="text-red-600 text-sm">⚠️ Nenhum cliente válido encontrado. Erros:<br>${erros.join('<br>')}</p>`;
-        return;
-    }
-    
-    // Mostrar status de processamento
-    status.classList.remove('hidden');
-    status.innerHTML = `<p class="text-blue-600 text-sm">⏳ Importando ${clientes.length} cliente(s)...</p>`;
-    
-    try {
-        const resultado = await Storage.importarClientes(clientes);
-        
-        status.innerHTML = `
-            <div class="text-sm">
-                <p class="text-green-600 font-semibold">✅ Importação concluída!</p>
-                <p class="text-gray-700 mt-2">
-                    • ${resultado.criados} cliente(s) criado(s)<br>
-                    • ${resultado.atualizados} cliente(s) atualizado(s)<br>
-                    ${erros.length > 0 ? `<br>⚠️ ${erros.length} linha(s) com erro:<br>${erros.join('<br>')}` : ''}
-                </p>
-            </div>
-        `;
-        
-        // Recarregar lista de clientes
-        await carregarClientes();
-        
-        // Fechar modal após 3 segundos
-        setTimeout(() => {
-            fecharModalImportacao();
-            mostrarNotificacao(`✅ ${resultado.criados} cliente(s) importado(s) com sucesso!`, 'success');
-        }, 3000);
-        
-    } catch (error) {
-        console.error('Erro ao importar clientes:', error);
-        status.innerHTML = `<p class="text-red-600 text-sm">❌ Erro ao importar: ${error.message}</p>`;
-    }
 }
 
 // ============================================
@@ -3010,6 +2939,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     
     // Carregar dados iniciais
     await carregarClientes();
+    setupImportarArquivo();
     
     console.log('✅ Sistema inicializado com sucesso!');
 });

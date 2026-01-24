@@ -413,13 +413,16 @@
         <!-- Seção Clientes -->
         <section id="clientes" class="section-content">
             <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-                <div class="flex justify-between items-center mb-6">
+                <div class="flex justify-between items-center mb-6 flex-wrap gap-4">
                     <h2 class="text-2xl font-bold" style="color: #2d5a27;">
                         <i class="fas fa-users mr-2"></i>Cadastro de Clientes
                     </h2>
-                    <button data-viewer-hide onclick="abrirModalImportacao()" class="btn-icon px-4 py-2 bg-blue-600 text-white rounded-md font-medium hover:bg-blue-700 transition-all duration-300">
-                        <i class="fas fa-file-import"></i> Importar Lista
-                    </button>
+                    <form id="formImportarClientes" enctype="multipart/form-data" class="flex items-center gap-2 flex-wrap" data-viewer-hide>
+                        <input type="file" id="inputImportarArquivo" name="file" accept=".csv,.xlsx" class="block w-full max-w-xs text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:bg-green-50 file:text-green-700 hover:file:bg-green-100 file:font-medium file:cursor-pointer cursor-pointer">
+                        <button type="submit" class="btn-icon px-4 py-2 bg-blue-600 text-white rounded-md font-medium hover:bg-blue-700 transition-all duration-300 whitespace-nowrap">
+                            <i class="fas fa-file-import"></i> Importar Lista
+                        </button>
+                    </form>
                 </div>
                 
                 <!-- Formulário de Cliente -->
@@ -1075,43 +1078,6 @@
                     <i class="fas fa-times"></i> Fechar
                 </button>
             </div>
-        </div>
-    </div>
-
-    <!-- Modal de Importação -->
-    <div id="modalImportacao" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center">
-        <div class="bg-white rounded-lg shadow-xl p-6 max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto">
-            <div class="flex justify-between items-center mb-4">
-                <h3 class="text-xl font-bold" style="color: #2e7d32;">Importar Lista de Clientes</h3>
-                <button onclick="fecharModalImportacao()" class="text-gray-400 hover:text-gray-600 text-2xl">
-                    ✕
-                </button>
-            </div>
-            <div class="mb-4">
-                <p class="text-sm text-gray-600 mb-2">
-                    Cole os dados copiados do Numbers abaixo. O formato esperado é:
-                </p>
-                <p class="text-xs text-gray-500 font-mono bg-gray-100 p-2 rounded">
-                    Nome [Tab] Razão Social [Tab] CNPJ [Tab] Cidade
-                </p>
-                <p class="text-xs text-gray-500 mt-2">
-                    Cada linha representa um cliente. O CNPJ pode estar com ou sem formatação.
-                </p>
-            </div>
-            <textarea 
-                id="textareaImportacao" 
-                class="w-full h-64 p-3 border border-gray-300 rounded-md font-mono text-sm"
-                placeholder="Cole aqui os dados do Numbers...&#10;Exemplo:&#10;João Silva	João Silva LTDA	12.345.678/0001-90	São Paulo&#10;Maria Santos	Maria Santos ME	98.765.432/0001-10	Rio de Janeiro"
-            ></textarea>
-            <div class="flex gap-2 mt-4">
-                <button onclick="processarImportacao()" class="btn-icon flex-1 px-4 py-2 bg-green-600 text-white rounded-md font-medium hover:bg-green-700 transition-all duration-300">
-                    <i class="fas fa-check"></i> Importar Clientes
-                </button>
-                <button onclick="fecharModalImportacao()" class="btn-icon px-4 py-2 bg-gray-300 text-gray-700 rounded-md font-medium hover:bg-gray-400 transition-all duration-300">
-                    <i class="fas fa-times"></i> Cancelar
-                </button>
-            </div>
-            <div id="importacaoStatus" class="mt-4 hidden"></div>
         </div>
     </div>
 

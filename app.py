@@ -617,7 +617,7 @@ def get_historico_produto():
 def importar_clientes():
     """Importar lista de clientes via upload de arquivo (CSV ou Excel). Apenas admin/editor."""
     try:
-        f = request.files.get('arquivo')
+        f = request.files.get('file') or request.files.get('arquivo')
         if not f or f.filename == '':
             return jsonify({'error': 'Nenhum arquivo enviado. Selecione um CSV ou Excel.'}), 400
         
@@ -626,13 +626,16 @@ def importar_clientes():
         
         if fn.endswith('.csv'):
             df = pd.read_csv(buf, sep=None, engine='python', encoding='utf-8', on_bad_lines='skip')
-        elif fn.endswith(('.xlsx', '.xls')):
-            df = pd.read_excel(buf, engine='openpyxl' if fn.endswith('.xlsx') else None)
+        elif fn.endswith('.xlsx'):
+            df = pd.read_excel(buf, engine='openpyxl')
         else:
-            return jsonify({'error': 'Formato não suportado. Use .csv, .xlsx ou .xls.'}), 400
+            return jsonify({'error': 'Formato não suportado. Use .csv ou .xlsx.'}), 400
         
         df = df.astype(str).replace('nan', '')
-        cols = [c.strip().lower() for c in df.columns]
+        if len(df) == 0:
+            return jsonify({'error': 'Arquivo sem linhas de dados.'}), 400
+        
+        cols = [str(c).strip().lower() for c in df.columns]
         col_map = {}
         for want, aliases in [
             ('nome', ['nome', 'name']),
@@ -644,14 +647,10 @@ def importar_clientes():
                 if a in cols:
                     col_map[want] = df.columns[cols.index(a)]
                     break
-            if want not in col_map and len(df.columns) >= 4:
-                col_map['nome'] = df.columns[0]
-                col_map['razao_social'] = df.columns[1]
-                col_map['cnpj'] = df.columns[2]
-                col_map['cidade'] = df.columns[3]
-                break
+        if len(col_map) < 4 and len(df.columns) >= 4:
+            col_map = {'nome': df.columns[0], 'razao_social': df.columns[1], 'cnpj': df.columns[2], 'cidade': df.columns[3]}
         
-        if not col_map or len(col_map) < 4:
+        if len(col_map) < 4:
             return jsonify({'error': 'Arquivo deve ter colunas: Nome, Razão Social, CNPJ, Cidade (ou 4 primeiras).'}), 400
         
         conn = get_db_connection()
