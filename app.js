@@ -231,11 +231,18 @@ async function carregarClientes() {
         if (!cliente.razaoSocial && cliente.razao_social) {
             cliente.razaoSocial = cliente.razao_social;
         }
+        const nomeSeguro = JSON.stringify(cliente.nome || '');
+        const nomeAttr = String(cliente.nome || '')
+            .replace(/&/g, '&amp;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;');
         const acoes = isViewer ? '<span class="text-gray-400 text-sm">—</span>' : `
             <button onclick="editarCliente(${cliente.id})" class="btn-icon text-green-600 hover:text-green-800 mr-3 transition-all duration-300" title="Editar cliente">
                 <i class="fas fa-edit"></i> Editar
             </button>
-            <button onclick="excluirCliente(${cliente.id})" class="btn-icon text-red-600 hover:text-red-800 transition-all duration-300" title="Excluir cliente">
+            <button onclick="excluirCliente(${cliente.id}, ${nomeSeguro})" class="btn-icon text-red-600 hover:text-red-800 transition-all duration-300" title="Excluir cliente">
                 <i class="fas fa-trash"></i> Excluir
             </button>
         `;
@@ -245,7 +252,7 @@ async function carregarClientes() {
         const checkboxDisabled = isViewer ? 'disabled' : '';
         row.innerHTML = `
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">
-                <input type="checkbox" class="client-checkbox ${checkboxClasse}" value="${cliente.id}" ${checkboxDisabled}>
+                <input type="checkbox" class="client-checkbox ${checkboxClasse}" value="${cliente.id}" data-nome="${nomeAttr}" ${checkboxDisabled}>
             </td>
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.id || ''}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm">
@@ -301,9 +308,15 @@ async function excluirClientesSelecionados() {
     console.log('IDs para excluir:', ids);
     if (ids.length === 0) return;
 
-    const mensagem = ids.length === 1
-        ? 'Tem certeza que deseja excluir este cliente selecionado?'
-        : `Tem certeza que deseja excluir estes ${ids.length} clientes selecionados?`;
+    const nomes = Array.from(checkboxes).map(cb => cb.dataset.nome || 'Sem nome');
+    const limiteNome = 40;
+    const nomesFormatados = nomes.map(nome => {
+        const n = String(nome || '').trim();
+        if (n.length <= limiteNome) return n || 'Sem nome';
+        return `${n.slice(0, limiteNome).trim()}...`;
+    });
+    const lista = nomesFormatados.length ? `- ${nomesFormatados.join('\n- ')}` : '';
+    const mensagem = `Tem certeza que deseja excluir os seguintes clientes?\n${lista}\nEssa ação não pode ser desfeita.`;
     if (!confirm(mensagem)) { return; }
 
     const btn = document.getElementById('btnExcluirClientesSelecionados');
@@ -379,8 +392,8 @@ async function editarCliente(id) {
     }
 }
 
-async function excluirCliente(id) {
-    if (confirm('Tem certeza que deseja excluir este cliente?')) {
+async function excluirCliente(id, nome = '') {
+    if (confirm(`Tem certeza que deseja excluir o cliente ${nome}?`)) {
         if (await Storage.deleteCliente(id)) {
             await carregarClientes();
             mostrarNotificacao('Cliente excluído com sucesso!', 'success');
