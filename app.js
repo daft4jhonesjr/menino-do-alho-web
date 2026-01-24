@@ -202,23 +202,49 @@ function formatarMoedaInput(event) {
 
 let clienteIdCounter = 1;
 
-async function carregarClientes() {
-    const clientes = await Storage.getClientes();
-    const tabela = document.getElementById('tabelaClientes');
+let clientesFiltrados = [];
+let paginaAtualClientes = 1;
+const itensPorPagina = 10;
+
+async function carregarClientes(filtro = '') {
+    const todosClientes = await Storage.getClientes();
     
-    console.log('Clientes carregados:', clientes);
-    
-    if (clientes.length > 0) {
-        clienteIdCounter = Math.max(...clientes.map(c => c.id)) + 1;
+    if (todosClientes.length > 0) {
+        clienteIdCounter = Math.max(...todosClientes.map(c => c.id)) + 1;
     }
     
+    // Filtrar clientes se houver filtro
+    if (filtro && filtro.trim()) {
+        const termo = filtro.toLowerCase().trim();
+        clientesFiltrados = todosClientes.filter(c => {
+            const nome = (c.nome || '').toLowerCase();
+            const cnpj = (c.cnpj || '').toLowerCase();
+            const cidade = (c.cidade || '').toLowerCase();
+            return nome.includes(termo) || cnpj.includes(termo) || cidade.includes(termo);
+        });
+    } else {
+        clientesFiltrados = todosClientes;
+    }
+    
+    paginaAtualClientes = 1;
+    renderizarClientes();
+}
+
+function renderizarClientes() {
+    const tabela = document.getElementById('tabelaClientes');
     tabela.innerHTML = '';
     
-    if (clientes.length === 0) {
-        tabela.innerHTML = '<tr><td colspan="8" class="px-4 py-4 text-center text-gray-500">Nenhum cliente cadastrado</td></tr>';
+    if (clientesFiltrados.length === 0) {
+        tabela.innerHTML = '<tr><td colspan="5" class="px-4 py-2 text-center text-gray-500">Nenhum cliente encontrado</td></tr>';
+        document.getElementById('paginacaoClientes').innerHTML = '';
         atualizarBotaoExcluirClientes();
         return;
     }
+    
+    const totalPaginas = Math.ceil(clientesFiltrados.length / itensPorPagina);
+    const inicio = (paginaAtualClientes - 1) * itensPorPagina;
+    const fim = inicio + itensPorPagina;
+    const clientesPagina = clientesFiltrados.slice(inicio, fim);
     
     const isViewer = (window.userRole || '').toLowerCase() === 'viewer';
     const selectAll = document.getElementById('clientesSelectAll');
@@ -227,10 +253,8 @@ async function carregarClientes() {
         selectAll.checked = false;
         selectAll.indeterminate = false;
     }
-    clientes.forEach((cliente, index) => {
-        if (!cliente.razaoSocial && cliente.razao_social) {
-            cliente.razaoSocial = cliente.razao_social;
-        }
+    
+    clientesPagina.forEach((cliente, index) => {
         const nomeSeguro = JSON.stringify(cliente.nome || '');
         const nomeAttr = String(cliente.nome || '')
             .replace(/&/g, '&amp;')
@@ -239,7 +263,7 @@ async function carregarClientes() {
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;');
         const acoes = isViewer ? '<span class="text-gray-400 text-sm">—</span>' : `
-            <button onclick="editarCliente(${cliente.id})" class="btn-icon text-green-600 hover:text-green-800 mr-3 transition-all duration-300" title="Editar cliente">
+            <button onclick="editarCliente(${cliente.id})" class="btn-icon text-green-600 hover:text-green-800 mr-2 transition-all duration-300" title="Editar cliente">
                 <i class="fas fa-edit"></i> Editar
             </button>
             <button onclick="excluirCliente(${cliente.id}, ${nomeSeguro})" class="btn-icon text-red-600 hover:text-red-800 transition-all duration-300" title="Excluir cliente">
@@ -251,25 +275,67 @@ async function carregarClientes() {
         const checkboxClasse = isViewer ? 'hidden' : '';
         const checkboxDisabled = isViewer ? 'disabled' : '';
         row.innerHTML = `
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">
+            <td class="px-4 py-2 whitespace-nowrap text-sm text-gray-900">
                 <input type="checkbox" class="client-checkbox ${checkboxClasse}" value="${cliente.id}" data-nome="${nomeAttr}" ${checkboxDisabled}>
             </td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.id || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm">
-                <button onclick="abrirHistoricoCliente(${cliente.id})" class="text-green-600 hover:text-green-800 font-semibold hover:underline cursor-pointer" title="Ver histórico completo">
+            <td class="px-4 py-2 whitespace-nowrap text-sm">
+                <button onclick="abrirHistoricoCliente(${cliente.id})" class="text-green-600 hover:text-green-800 font-bold hover:underline cursor-pointer" title="Ver histórico completo">
                     ${cliente.nome || ''}
                 </button>
             </td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.razaoSocial || cliente.razao_social || 'N/A'}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.cnpj || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.cidade || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">${cliente.createdBy ? `Lançado por: ${cliente.createdBy}` : '—'}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">${acoes}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-xs text-gray-600">${cliente.cnpj || ''}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm text-gray-900">${cliente.cidade || ''}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm font-medium">${acoes}</td>
         `;
         tabela.appendChild(row);
     });
 
     inicializarCheckboxesClientes();
+    renderizarPaginacaoClientes(totalPaginas);
+}
+
+function renderizarPaginacaoClientes(totalPaginas) {
+    const container = document.getElementById('paginacaoClientes');
+    if (!container) return;
+    
+    if (totalPaginas <= 1) {
+        container.innerHTML = '';
+        return;
+    }
+    
+    const anterior = paginaAtualClientes > 1 ? `
+        <button onclick="irParaPaginaClientes(${paginaAtualClientes - 1})" class="px-3 py-1 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 transition-all duration-300">
+            <i class="fas fa-chevron-left"></i> Anterior
+        </button>
+    ` : `
+        <button disabled class="px-3 py-1 bg-gray-100 text-gray-400 rounded-md cursor-not-allowed">
+            <i class="fas fa-chevron-left"></i> Anterior
+        </button>
+    `;
+    
+    const proximo = paginaAtualClientes < totalPaginas ? `
+        <button onclick="irParaPaginaClientes(${paginaAtualClientes + 1})" class="px-3 py-1 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 transition-all duration-300">
+            Próximo <i class="fas fa-chevron-right"></i>
+        </button>
+    ` : `
+        <button disabled class="px-3 py-1 bg-gray-100 text-gray-400 rounded-md cursor-not-allowed">
+            Próximo <i class="fas fa-chevron-right"></i>
+        </button>
+    `;
+    
+    container.innerHTML = `
+        ${anterior}
+        <span class="px-4 py-1 text-sm font-medium text-gray-700">Página ${paginaAtualClientes} de ${totalPaginas}</span>
+        ${proximo}
+    `;
+}
+
+function irParaPaginaClientes(pagina) {
+    const totalPaginas = Math.ceil(clientesFiltrados.length / itensPorPagina);
+    if (pagina < 1 || pagina > totalPaginas) return;
+    paginaAtualClientes = pagina;
+    renderizarClientes();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function inicializarCheckboxesClientes() {
@@ -2904,6 +2970,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const btnExcluirClientesSelecionados = document.getElementById('btnExcluirClientesSelecionados');
     if (btnExcluirClientesSelecionados) {
         btnExcluirClientesSelecionados.addEventListener('click', excluirClientesSelecionados);
+    }
+
+    const buscaClientes = document.getElementById('buscaClientes');
+    if (buscaClientes) {
+        buscaClientes.addEventListener('input', (e) => {
+            carregarClientes(e.target.value);
+        });
     }
     
     if (formProduto) {
