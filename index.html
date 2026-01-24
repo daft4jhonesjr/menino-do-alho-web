@@ -85,8 +85,14 @@
         }
         
         .tabela-moderna.tabela-responsiva {
-            min-width: max-content;
-            width: max-content;
+            width: 100%;
+        }
+        
+        @media (max-width: 768px) {
+            .tabela-moderna.tabela-responsiva {
+                min-width: max-content;
+                width: max-content;
+            }
         }
         
         /* Botões com ícones */
@@ -481,8 +487,8 @@
                 </div>
 
                 <!-- Tabela de Clientes -->
-                <div class="tabela-scroll-wrapper rounded-lg border border-gray-200">
-                    <table class="tabela-moderna tabela-responsiva">
+                <div class="tabela-scroll-wrapper w-full max-w-full rounded-lg border border-gray-200">
+                    <table class="tabela-moderna tabela-responsiva w-full max-w-full">
                         <thead class="bg-gray-50">
                             <tr>
                                 <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">

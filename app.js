@@ -304,21 +304,21 @@ function renderizarPaginacaoClientes(totalPaginas) {
     }
     
     const anterior = paginaAtualClientes > 1 ? `
-        <button onclick="irParaPaginaClientes(${paginaAtualClientes - 1})" class="px-3 py-1 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 transition-all duration-300">
+        <button type="button" onclick="irParaPaginaClientes(${paginaAtualClientes - 1})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
             <i class="fas fa-chevron-left"></i> Anterior
         </button>
     ` : `
-        <button disabled class="px-3 py-1 bg-gray-100 text-gray-400 rounded-md cursor-not-allowed">
+        <button type="button" disabled class="px-3 py-1 border border-gray-200 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed">
             <i class="fas fa-chevron-left"></i> Anterior
         </button>
     `;
     
     const proximo = paginaAtualClientes < totalPaginas ? `
-        <button onclick="irParaPaginaClientes(${paginaAtualClientes + 1})" class="px-3 py-1 bg-gray-200 text-gray-700 rounded-md hover:bg-gray-300 transition-all duration-300">
+        <button type="button" onclick="irParaPaginaClientes(${paginaAtualClientes + 1})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
             Próximo <i class="fas fa-chevron-right"></i>
         </button>
     ` : `
-        <button disabled class="px-3 py-1 bg-gray-100 text-gray-400 rounded-md cursor-not-allowed">
+        <button type="button" disabled class="px-3 py-1 border border-gray-200 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed">
             Próximo <i class="fas fa-chevron-right"></i>
         </button>
     `;
@@ -335,7 +335,6 @@ function irParaPaginaClientes(pagina) {
     if (pagina < 1 || pagina > totalPaginas) return;
     paginaAtualClientes = pagina;
     renderizarClientes();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function inicializarCheckboxesClientes() {
