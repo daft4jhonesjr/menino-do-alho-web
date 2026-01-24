@@ -305,20 +305,33 @@ async function excluirClientesSelecionados() {
         return;
     }
 
-    if (!confirm(`Deseja excluir ${ids.length} cliente(s) selecionado(s)?`)) {
+    const plural = ids.length > 1;
+    const mensagem = `Tem certeza que deseja excluir ${ids.length} ${plural ? 'clientes selecionados' : 'cliente selecionado'}? Essa ação não pode ser desfeita.`;
+    if (!confirm(mensagem)) {
         return;
+    }
+
+    const btn = document.getElementById('btnExcluirClientesSelecionados');
+    const textoOriginal = btn ? btn.textContent : '';
+    if (btn) {
+        btn.textContent = 'Excluindo...';
+        btn.disabled = true;
     }
 
     try {
         const ok = await Storage.deleteClientesEmMassa(ids);
         if (ok) {
             await carregarClientes();
-            const btn = document.getElementById('btnExcluirClientesSelecionados');
             if (btn) btn.hidden = true;
             mostrarNotificacao('Clientes excluídos com sucesso!', 'success');
         }
     } catch (error) {
         mostrarNotificacao(error.message || 'Erro ao excluir clientes.', 'error');
+    } finally {
+        if (btn) {
+            btn.textContent = textoOriginal || 'Excluir Selecionados';
+            btn.disabled = false;
+        }
     }
 }
 

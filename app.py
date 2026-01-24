@@ -583,7 +583,7 @@ def delete_cliente(cliente_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
-@app.route('/api/excluir_clientes_massa', methods=['POST'])
+@app.route('/api/clientes/excluir-massa', methods=['POST'])
 @login_required
 @require_can_edit
 def excluir_clientes_massa():
@@ -608,7 +608,7 @@ def excluir_clientes_massa():
             conn.rollback()
             msg = str(e).lower()
             if 'foreign key' in msg or 'violates foreign key constraint' in msg or 'constraint failed' in msg:
-                return jsonify({'error': 'Não é possível excluir clientes com vendas registradas.'}), 400
+                return jsonify({'error': 'Não é possível excluir clientes que já possuem vendas registradas. Exclua as vendas primeiro.'}), 400
             raise
         finally:
             conn.close()

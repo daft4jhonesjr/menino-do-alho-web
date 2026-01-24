@@ -112,7 +112,7 @@ const ClientesAPI = {
     },
 
     deleteBulk: async (ids) => {
-        return await apiRequest('/excluir_clientes_massa', 'POST', { ids });
+        return await apiRequest('/clientes/excluir-massa', 'POST', { ids });
     },
     
     importar: async (clientes) => {
