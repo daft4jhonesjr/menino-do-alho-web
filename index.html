@@ -76,6 +76,19 @@
             border-bottom: none;
         }
         
+        /* Wrapper responsivo: scroll horizontal no celular sem quebrar o layout */
+        .tabela-scroll-wrapper {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+            width: 100%;
+            max-width: 100%;
+        }
+        
+        .tabela-moderna.tabela-responsiva {
+            min-width: max-content;
+            width: max-content;
+        }
+        
         /* Botões com ícones */
         .btn-icon {
             display: inline-flex;
@@ -261,8 +274,11 @@
             display: inline-block;
         }
 
-        /* Estilo para campo de busca de clientes */
+        /* Estilo para campo de busca de clientes (evitar listas sobrepostas) */
+        .venda-cliente-sugestoes,
         #vendaClienteSugestoes {
+            z-index: 50;
+            background-color: #ffffff;
             box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
         }
         
@@ -455,8 +471,8 @@
                 </form>
 
                 <!-- Tabela de Clientes -->
-                <div class="overflow-x-auto">
-                    <table class="tabela-moderna min-w-full">
+                <div class="tabela-scroll-wrapper rounded-lg border border-gray-200">
+                    <table class="tabela-moderna tabela-responsiva">
                         <thead class="bg-gray-50">
                             <tr>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
@@ -614,7 +630,7 @@
                             <input 
                                 type="text" 
                                 id="vendaClienteInput" 
-                                list="vendaClienteList" 
+                                name="cliente_search_no_cache"
                                 autocomplete="off"
                                 placeholder="Digite o nome do cliente..."
                                 required 
@@ -622,7 +638,7 @@
                             >
                             <datalist id="vendaClienteList"></datalist>
                             <input type="hidden" id="vendaCliente" required>
-                            <div id="vendaClienteSugestoes" class="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg hidden max-h-60 overflow-y-auto"></div>
+                            <div id="vendaClienteSugestoes" class="venda-cliente-sugestoes absolute w-full mt-1 border border-gray-300 rounded-md shadow-lg hidden max-h-60 overflow-y-auto"></div>
                         </div>
                     </div>
                     <div>
@@ -729,8 +745,8 @@
                 </div>
 
                 <!-- Tabela de Vendas -->
-                <div class="overflow-x-auto">
-                    <table class="tabela-moderna min-w-full">
+                <div class="tabela-scroll-wrapper rounded-lg border border-gray-200">
+                    <table class="tabela-moderna tabela-responsiva">
                         <thead class="bg-gray-50">
                             <tr>
                                 <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>

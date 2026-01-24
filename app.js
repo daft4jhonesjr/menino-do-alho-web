@@ -793,6 +793,9 @@ let carrinhoVendas = [];
 // Função para filtrar clientes em tempo real
 function filtrarClientes(termo) {
     const sugestoesDiv = document.getElementById('vendaClienteSugestoes');
+    if (!sugestoesDiv) return;
+    sugestoesDiv.innerHTML = '';
+    
     const clientes = window.clientesDisponiveis || [];
     
     if (!termo || termo.length === 0) {
@@ -800,7 +803,6 @@ function filtrarClientes(termo) {
         return;
     }
     
-    // Filtrar clientes que contêm o termo
     const clientesFiltrados = clientes.filter(cliente => {
         const nome = (cliente.nome || '').toLowerCase();
         const razaoSocial = (cliente.razaoSocial || '').toLowerCase();
@@ -812,8 +814,6 @@ function filtrarClientes(termo) {
         return;
     }
     
-    // Limpar e preencher sugestões
-    sugestoesDiv.innerHTML = '';
     sugestoesDiv.classList.remove('hidden');
     
     // Limitar a 10 sugestões
@@ -1027,8 +1027,8 @@ async function atualizarSelectsVenda() {
             
             const option = document.createElement('option');
             option.value = produto.nome;
-            option.setAttribute('data-preco-custo', produto.precoCusto);
-            option.setAttribute('data-estoque', estoqueDisponivel);
+            option.setAttribute('data-preco-custo', String(produto.precoCusto ?? 0));
+            option.setAttribute('data-estoque', String(estoqueDisponivel));
             option.textContent = `${produto.nome} (Estoque: ${estoqueDisponivel})`;
             selectProduto.appendChild(option);
         });
@@ -1046,55 +1046,57 @@ async function atualizarSelectsVenda() {
     }
 }
 
-async function atualizarInfoEstoque() {
+function atualizarInfoEstoque() {
     const selectProduto = document.getElementById('vendaProduto');
     const quantidadeInput = document.getElementById('vendaQuantidade');
     const infoEstoque = document.getElementById('estoqueDisponivelInfo');
-    const vendaId = document.getElementById('vendaId').value;
     
-    if (!selectProduto || !infoEstoque) return;
+    if (!selectProduto || !infoEstoque || !quantidadeInput) return;
     
     const produtoSelecionado = selectProduto.value;
-    
     if (!produtoSelecionado) {
         infoEstoque.classList.add('hidden');
+        window.estoqueAtualProdutoSelecionado = 0;
         return;
     }
     
-    const estoqueInfo = await verificarEstoqueDisponivel(produtoSelecionado, 0, vendaId ? parseInt(vendaId) : null);
+    const selectedOption = selectProduto.options[selectProduto.selectedIndex];
+    if (!selectedOption || !selectedOption.hasAttribute('data-estoque')) {
+        infoEstoque.classList.add('hidden');
+        window.estoqueAtualProdutoSelecionado = 0;
+        return;
+    }
+    const estoqueDisponivel = parseInt(selectedOption.getAttribute('data-estoque'), 10) || 0;
+    window.estoqueAtualProdutoSelecionado = estoqueDisponivel;
     
     infoEstoque.classList.remove('hidden');
+    quantidadeInput.disabled = false;
+    quantidadeInput.setAttribute('max', String(estoqueDisponivel));
+    quantidadeInput.classList.remove('border-red-500', 'ring-2', 'ring-red-300');
     
-    if (estoqueInfo.disponivel <= 0) {
+    const quantidadeDigitada = parseInt(quantidadeInput.value, 10) || 0;
+    
+    if (estoqueDisponivel <= 0) {
         infoEstoque.className = 'mt-1 text-sm text-red-600 font-semibold';
-        infoEstoque.innerHTML = `⚠️ Estoque esgotado! (Disponível: ${estoqueInfo.disponivel})`;
+        infoEstoque.innerHTML = `Disponível: 0 unidades`;
         quantidadeInput.setAttribute('max', '0');
         quantidadeInput.disabled = true;
-        
-        // Se produto zerou enquanto estava selecionado, remover da lista e mostrar alerta
-        mostrarNotificacao(`⚠️ O produto "${produtoSelecionado}" ficou sem estoque!`, 'warning');
-        await atualizarSelectsVenda();
-    } else {
-        quantidadeInput.disabled = false;
-        if (estoqueInfo.disponivel <= ESTOQUE_BAIXO_LIMITE) {
-            infoEstoque.className = 'mt-1 text-sm text-orange-600 font-semibold';
-            infoEstoque.innerHTML = `⚠️ Estoque baixo! Disponível: ${estoqueInfo.disponivel} unidades`;
-            quantidadeInput.setAttribute('max', estoqueInfo.disponivel);
-        } else {
-            infoEstoque.className = 'mt-1 text-sm text-green-600';
-            infoEstoque.innerHTML = `✓ Estoque disponível: ${estoqueInfo.disponivel} unidades`;
-            quantidadeInput.setAttribute('max', estoqueInfo.disponivel);
-        }
+        return;
     }
     
-    // Validar quantidade atual se já tiver sido digitada
-    const quantidadeAtual = parseInt(quantidadeInput.value) || 0;
-    if (quantidadeAtual > estoqueInfo.disponivel) {
+    if (quantidadeDigitada > estoqueDisponivel) {
         quantidadeInput.classList.add('border-red-500', 'ring-2', 'ring-red-300');
         infoEstoque.className = 'mt-1 text-sm text-red-600 font-semibold';
-        infoEstoque.innerHTML = `❌ Quantidade excede estoque! Máximo: ${estoqueInfo.disponivel} unidades`;
+        infoEstoque.innerHTML = `⚠️ Estoque esgotado! Quantidade excede o disponível (máx. ${estoqueDisponivel})`;
+        return;
+    }
+    
+    if (estoqueDisponivel <= ESTOQUE_BAIXO_LIMITE) {
+        infoEstoque.className = 'mt-1 text-sm text-orange-600 font-semibold';
+        infoEstoque.innerHTML = `⚠️ Estoque baixo! Disponível: ${estoqueDisponivel} unidades`;
     } else {
-        quantidadeInput.classList.remove('border-red-500', 'ring-2', 'ring-red-300');
+        infoEstoque.className = 'mt-1 text-sm text-green-600';
+        infoEstoque.innerHTML = `✓ Estoque disponível: ${estoqueDisponivel} unidades`;
     }
 }
 
@@ -1530,6 +1532,7 @@ async function salvarVenda(e) {
             
             // Atualizar lista de produtos disponíveis (pode ter zerado estoque)
             await atualizarSelectsVenda();
+            atualizarInfoEstoque();
             
             // Atualizar tabela de produtos para refletir novo estoque (tempo real)
             const produtosSection = document.getElementById('produtos');
@@ -1555,6 +1558,7 @@ async function salvarVenda(e) {
             mostrarNotificacao('❌ ' + error.message, 'error');
             // Atualizar lista de produtos (produto pode ter zerado)
             await atualizarSelectsVenda();
+            atualizarInfoEstoque();
         } else {
             mostrarNotificacao('Erro ao salvar venda: ' + error.message, 'error');
         }
@@ -1657,6 +1661,7 @@ async function excluirVenda(id) {
             
             // Atualizar lista de produtos disponíveis (estoque pode ter aumentado)
             await atualizarSelectsVenda();
+            atualizarInfoEstoque();
             
             // Atualizar tabela de produtos para refletir novo estoque (tempo real)
             const produtosSection = document.getElementById('produtos');
@@ -2339,9 +2344,13 @@ async function atualizarLucroTotal() {
 // ============================================
 
 function formatarData(dataString) {
-    if (!dataString) return '';
-    const date = new Date(dataString + 'T00:00:00');
-    return date.toLocaleDateString('pt-BR');
+    if (dataString == null || dataString === '') return '-';
+    const iso = typeof dataString === 'string' && /^\d{4}-\d{2}-\d{2}/.test(dataString)
+        ? dataString.slice(0, 10) + 'T00:00:00'
+        : dataString;
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '-';
+    return date.toLocaleDateString('pt-BR', { timeZone: 'UTC' });
 }
 
 // Função para lidar com importação de arquivo

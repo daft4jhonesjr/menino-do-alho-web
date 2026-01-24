@@ -17,8 +17,6 @@ from datetime import datetime, timedelta
 import json
 import re
 
-import pandas as pd
-
 app = Flask(__name__, static_folder='.', static_url_path='', template_folder='templates')
 CORS(app)  # Permitir requisições do frontend
 
@@ -91,6 +89,31 @@ def db_insert_returning_id(conn, sql: str, params=None) -> int:
         return int(row['id'])
     cur.execute(sql, params)
     return int(cur.lastrowid)
+
+
+def _parse_data_chegada(s):
+    """Converte string de data (DD/MM/YYYY ou YYYY-MM-DD) para YYYY-MM-DD compatível com o banco."""
+    if not s:
+        raise ValueError('Data de chegada não fornecida')
+    s = str(s).strip()
+    if re.match(r'^\d{1,2}/\d{1,2}/\d{4}$', s):
+        dt = datetime.strptime(s, '%d/%m/%Y')
+        return dt.strftime('%Y-%m-%d')
+    if re.match(r'^\d{4}-\d{2}-\d{2}$', s):
+        return s
+    raise ValueError(f'Formato de data inválido: {s}')
+
+
+def _data_para_iso(val):
+    """Serializa data_chegada para string ISO (YYYY-MM-DD) no JSON."""
+    if val is None:
+        return None
+    if hasattr(val, 'strftime'):
+        return val.strftime('%Y-%m-%d')
+    s = str(val).strip()
+    m = re.match(r'^(\d{4}-\d{2}-\d{2})', s)
+    return m.group(1) if m else None
+
 
 # -----------------------------------------------------------------------------
 # Modelo User (Flask-Login)
@@ -324,6 +347,8 @@ def init_db():
         cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_vendas_cliente ON vendas(cliente_id)'))
         cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_vendas_produto ON vendas(produto)'))
         cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_vendas_data ON vendas(data)'))
+        cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_clientes_nome ON clientes(nome)'))
+        cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_clientes_cnpj ON clientes(cnpj)'))
         
         conn.commit()
         conn.close()
@@ -482,12 +507,12 @@ def update_cliente(cliente_id):
         conn = get_db_connection()
         cursor = conn.cursor()
         
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             UPDATE clientes 
             SET nome = ?, razao_social = ?, cnpj = ?, cidade = ?,
                 updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
-        ''', (data['nome'], data['razaoSocial'], data['cnpj'], data['cidade'], cliente_id))
+        '''), (data['nome'], data['razaoSocial'], data['cnpj'], data['cidade'], cliente_id))
         
         conn.commit()
         conn.close()
@@ -504,7 +529,7 @@ def delete_cliente(cliente_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('DELETE FROM clientes WHERE id = ?', (cliente_id,))
+        cursor.execute(_adapt_sql('DELETE FROM clientes WHERE id = ?'), (cliente_id,))
         conn.commit()
         conn.close()
         
@@ -521,11 +546,11 @@ def get_vendas_cliente(cliente_id):
         cursor = conn.cursor()
         
         # Buscar vendas do cliente ordenadas por data (mais recente primeiro)
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             SELECT * FROM vendas 
             WHERE cliente_id = ?
             ORDER BY data DESC, id DESC
-        ''', (cliente_id,))
+        '''), (cliente_id,))
         
         vendas = []
         for row in cursor.fetchall():
@@ -556,26 +581,26 @@ def get_historico_produto():
         cursor = conn.cursor()
         
         # Calcular total de entradas
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             SELECT COALESCE(SUM(quantidade), 0) as total_entrado,
                    MAX(preco_custo) as preco_custo,
                    MAX(marca) as marca
             FROM produtos
             WHERE nome = ?
-        ''', (produto_nome,))
+        '''), (produto_nome,))
         entrada_result = cursor.fetchone()
         total_entrado = entrada_result['total_entrado'] or 0
         preco_custo = entrada_result['preco_custo'] or 0
         marca = entrada_result['marca'] or ''
         
         # Buscar todas as vendas do produto com informações do cliente
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             SELECT v.*, c.nome as cliente_nome
             FROM vendas v
             LEFT JOIN clientes c ON v.cliente_id = c.id
             WHERE v.produto = ?
             ORDER BY v.data DESC, v.id DESC
-        ''', (produto_nome,))
+        '''), (produto_nome,))
         
         vendas = []
         total_vendido = 0
@@ -616,6 +641,9 @@ def get_historico_produto():
 @require_can_edit
 def importar_clientes():
     """Importar lista de clientes via upload de arquivo (CSV ou Excel). Apenas admin/editor."""
+    # Lazy loading: pandas (e openpyxl via read_excel) só carregam quando esta rota é chamada.
+    import pandas as pd
+
     try:
         f = request.files.get('file') or request.files.get('arquivo')
         if not f or f.filename == '':
@@ -717,9 +745,8 @@ def get_produtos():
         produtos = []
         for row in cursor.fetchall():
             produto = dict(row)
-            # Converter nomes de colunas para formato camelCase
             produto['precoCusto'] = produto.pop('preco_custo')
-            produto['dataChegada'] = produto.pop('data_chegada')
+            produto['dataChegada'] = _data_para_iso(produto.pop('data_chegada'))
             produtos.append(produto)
         conn.close()
         return jsonify(produtos), 200
@@ -733,6 +760,7 @@ def create_produto():
     """Criar novo produto"""
     try:
         data = request.json
+        data_chegada_iso = _parse_data_chegada(data.get('dataChegada'))
         conn = get_db_connection()
         produto_id = db_insert_returning_id(
             conn,
@@ -743,7 +771,7 @@ def create_produto():
             (
                 data['tipo'], data['nacionalidade'], data['marca'], data['tamanho'],
                 data['nome'], data['precoCusto'], data['quantidade'], data['total'],
-                data['dataChegada'], data.get('caminhoneiro', ''), data['fornecedor']
+                data_chegada_iso, data.get('caminhoneiro', ''), data['fornecedor']
             ),
         )
         conn.commit()
@@ -760,19 +788,19 @@ def update_produto(produto_id):
     """Atualizar produto"""
     try:
         data = request.json
+        data_chegada_iso = _parse_data_chegada(data.get('dataChegada'))
         conn = get_db_connection()
         cursor = conn.cursor()
-        
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             UPDATE produtos 
             SET tipo = ?, nacionalidade = ?, marca = ?, tamanho = ?, nome = ?,
                 preco_custo = ?, quantidade = ?, total = ?, data_chegada = ?,
                 caminhoneiro = ?, fornecedor = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
-        ''', (
+        '''), (
             data['tipo'], data['nacionalidade'], data['marca'], data['tamanho'],
             data['nome'], data['precoCusto'], data['quantidade'], data['total'],
-            data['dataChegada'], data.get('caminhoneiro', ''), data['fornecedor'],
+            data_chegada_iso, data.get('caminhoneiro', ''), data['fornecedor'],
             produto_id
         ))
         
@@ -791,7 +819,7 @@ def delete_produto(produto_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('DELETE FROM produtos WHERE id = ?', (produto_id,))
+        cursor.execute(_adapt_sql('DELETE FROM produtos WHERE id = ?'), (produto_id,))
         conn.commit()
         conn.close()
         
@@ -841,19 +869,19 @@ def create_venda():
         cursor = conn.cursor()
         
         # Calcular total de entradas
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             SELECT COALESCE(SUM(quantidade), 0) as total_entrado
             FROM produtos
             WHERE nome = ?
-        ''', (produto_nome,))
+        '''), (produto_nome,))
         total_entrado = cursor.fetchone()['total_entrado'] or 0
         
         # Calcular total de vendas
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             SELECT COALESCE(SUM(quantidade), 0) as total_vendido
             FROM vendas
             WHERE produto = ?
-        ''', (produto_nome,))
+        '''), (produto_nome,))
         total_vendido = cursor.fetchone()['total_vendido'] or 0
         
         estoque_disponivel = total_entrado - total_vendido
@@ -909,19 +937,19 @@ def update_venda(venda_id):
         cursor = conn.cursor()
         
         # Calcular total de entradas
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             SELECT COALESCE(SUM(quantidade), 0) as total_entrado
             FROM produtos
             WHERE nome = ?
-        ''', (produto_nome,))
+        '''), (produto_nome,))
         total_entrado = cursor.fetchone()['total_entrado'] or 0
         
         # Calcular total de vendas (excluindo a venda sendo editada)
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             SELECT COALESCE(SUM(quantidade), 0) as total_vendido
             FROM vendas
             WHERE produto = ? AND id != ?
-        ''', (produto_nome, venda_id))
+        '''), (produto_nome, venda_id))
         total_vendido = cursor.fetchone()['total_vendido'] or 0
         
         estoque_disponivel = total_entrado - total_vendido
@@ -944,13 +972,13 @@ def update_venda(venda_id):
             }), 400
         
         # Atualizar venda se passar na validação
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             UPDATE vendas 
             SET cliente_id = ?, nf = ?, produto = ?, preco_venda = ?,
                 quantidade = ?, total_venda = ?, lucro = ?, data = ?,
                 empresa_faturadora = ?, preco_custo = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
-        ''', (
+        '''), (
             data['clienteId'], data['nf'], data['produto'], data['precoVenda'],
             data['quantidade'], data['totalVenda'], data['lucro'], data['data'],
             data['empresaFaturadora'], data.get('precoCusto', 0), venda_id
@@ -971,7 +999,7 @@ def delete_venda(venda_id):
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('DELETE FROM vendas WHERE id = ?', (venda_id,))
+        cursor.execute(_adapt_sql('DELETE FROM vendas WHERE id = ?'), (venda_id,))
         conn.commit()
         conn.close()
         
@@ -998,26 +1026,26 @@ def verificar_estoque():
         cursor = conn.cursor()
         
         # Calcular total de entradas
-        cursor.execute('''
+        cursor.execute(_adapt_sql('''
             SELECT COALESCE(SUM(quantidade), 0) as total_entrado
             FROM produtos
             WHERE nome = ?
-        ''', (produto_nome,))
+        '''), (produto_nome,))
         total_entrado = cursor.fetchone()['total_entrado'] or 0
         
         # Calcular total de vendas (excluindo venda sendo editada)
         if venda_id_excluir:
-            cursor.execute('''
+            cursor.execute(_adapt_sql('''
                 SELECT COALESCE(SUM(quantidade), 0) as total_vendido
                 FROM vendas
                 WHERE produto = ? AND id != ?
-            ''', (produto_nome, venda_id_excluir))
+            '''), (produto_nome, venda_id_excluir))
         else:
-            cursor.execute('''
+            cursor.execute(_adapt_sql('''
                 SELECT COALESCE(SUM(quantidade), 0) as total_vendido
                 FROM vendas
                 WHERE produto = ?
-            ''', (produto_nome,))
+            '''), (produto_nome,))
         
         total_vendido = cursor.fetchone()['total_vendido'] or 0
         estoque_disponivel = total_entrado - total_vendido
@@ -1101,6 +1129,29 @@ def api_dashboard():
 def health_check():
     """Verificar saúde da API (sem login para health checks do Render)"""
     return jsonify({'status': 'ok', 'message': 'API funcionando'}), 200
+
+# ============================================
+# MIGRAÇÃO: ÍNDICES EM CLIENTES (otimização PostgreSQL)
+# ============================================
+
+@app.route('/api/migrate/indexes-clientes', methods=['POST'])
+@login_required
+@require_role('admin')
+def migrate_indexes_clientes():
+    """Adiciona índices em clientes(nome) e clientes(cnpj) para buscas rápidas. Idempotente."""
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_clientes_nome ON clientes(nome)'))
+        cursor.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_clientes_cnpj ON clientes(cnpj)'))
+        conn.commit()
+        conn.close()
+        return jsonify({
+            'status': 'ok',
+            'message': 'Índices idx_clientes_nome e idx_clientes_cnpj criados ou já existentes.'
+        }), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 # ============================================
 # PAINEL ADMIN (apenas role admin)
@@ -1217,6 +1268,19 @@ def criar_admin():
     conn.commit()
     conn.close()
     print("Usuário 'admin' criado com senha 'alho123'. Altere a senha após o primeiro login.")
+
+@app.cli.command('migrate-indexes-clientes')
+def cli_migrate_indexes_clientes():
+    """Cria índices idx_clientes_nome e idx_clientes_cnpj para otimizar buscas. Idempotente."""
+    with app.app_context():
+        init_db()
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_clientes_nome ON clientes(nome)'))
+    cur.execute(_adapt_sql('CREATE INDEX IF NOT EXISTS idx_clientes_cnpj ON clientes(cnpj)'))
+    conn.commit()
+    conn.close()
+    print("✅ Índices idx_clientes_nome e idx_clientes_cnpj criados ou já existentes.")
 
 # ============================================
 # EXECUÇÃO LOCAL (apenas quando rodar diretamente)
