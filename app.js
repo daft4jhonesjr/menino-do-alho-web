@@ -296,20 +296,15 @@ function atualizarBotaoExcluirClientes() {
 }
 
 async function excluirClientesSelecionados() {
-    const checkboxes = Array.from(document.querySelectorAll('.client-checkbox:checked'));
-    const ids = checkboxes.map(cb => cb.value);
+    const checkboxes = document.querySelectorAll('.client-checkbox:checked');
+    const ids = Array.from(checkboxes).map(cb => cb.value);
     console.log('IDs para excluir:', ids);
+    if (ids.length === 0) return;
 
-    if (ids.length === 0) {
-        mostrarNotificacao('Selecione ao menos um cliente.', 'warning');
-        return;
-    }
-
-    const plural = ids.length > 1;
-    const mensagem = `Tem certeza que deseja excluir ${ids.length} ${plural ? 'clientes selecionados' : 'cliente selecionado'}? Essa ação não pode ser desfeita.`;
-    if (!confirm(mensagem)) {
-        return;
-    }
+    const mensagem = ids.length === 1
+        ? 'Tem certeza que deseja excluir este cliente selecionado?'
+        : `Tem certeza que deseja excluir estes ${ids.length} clientes selecionados?`;
+    if (!confirm(mensagem)) { return; }
 
     const btn = document.getElementById('btnExcluirClientesSelecionados');
     const textoOriginal = btn ? btn.textContent : '';
