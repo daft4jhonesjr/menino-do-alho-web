@@ -233,6 +233,7 @@ async function carregarClientes() {
             </button>
         `;
         const row = document.createElement('tr');
+        row.className = `${venda.row_class || ''} hover:bg-gray-100`;
         row.innerHTML = `
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.id || ''}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm">

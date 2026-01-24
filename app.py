@@ -886,8 +886,13 @@ def get_vendas():
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute('SELECT * FROM vendas ORDER BY id')
+        if IS_POSTGRES:
+            cursor.execute('SELECT * FROM vendas ORDER BY nf DESC NULLS LAST, id DESC')
+        else:
+            cursor.execute('SELECT * FROM vendas ORDER BY nf DESC, id DESC')
         vendas = []
+        last_nf = None
+        usar_azul = False
         for row in cursor.fetchall():
             venda = dict(row)
             venda['clienteId'] = venda.pop('cliente_id')
@@ -896,6 +901,11 @@ def get_vendas():
             venda['empresaFaturadora'] = venda.pop('empresa_faturadora')
             venda['precoCusto'] = venda.pop('preco_custo', 0)
             venda['createdBy'] = venda.pop('created_by', None)
+            nf_atual = venda.get('nf')
+            if nf_atual != last_nf:
+                usar_azul = not usar_azul
+                last_nf = nf_atual
+            venda['row_class'] = 'bg-blue-50' if usar_azul else 'bg-white'
             vendas.append(venda)
         conn.close()
         return jsonify(vendas), 200
