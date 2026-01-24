@@ -599,7 +599,7 @@ def excluir_clientes_massa():
         cursor = conn.cursor()
         try:
             if IS_POSTGRES:
-                cursor.execute('DELETE FROM clientes WHERE id = ANY(%s::int[])', (ids,))
+                cursor.execute('DELETE FROM clientes WHERE id = ANY(%s)', (ids,))
             else:
                 placeholders = ','.join(['?'] * len(ids))
                 cursor.execute(f'DELETE FROM clientes WHERE id IN ({placeholders})', ids)

@@ -297,7 +297,8 @@ function atualizarBotaoExcluirClientes() {
 
 async function excluirClientesSelecionados() {
     const checkboxes = Array.from(document.querySelectorAll('.client-checkbox:checked'));
-    const ids = checkboxes.map(cb => parseInt(cb.value)).filter(Boolean);
+    const ids = checkboxes.map(cb => cb.value);
+    console.log('IDs para excluir:', ids);
 
     if (ids.length === 0) {
         mostrarNotificacao('Selecione ao menos um cliente.', 'warning');
@@ -312,6 +313,8 @@ async function excluirClientesSelecionados() {
         const ok = await Storage.deleteClientesEmMassa(ids);
         if (ok) {
             await carregarClientes();
+            const btn = document.getElementById('btnExcluirClientesSelecionados');
+            if (btn) btn.hidden = true;
             mostrarNotificacao('Clientes excluídos com sucesso!', 'success');
         }
     } catch (error) {
