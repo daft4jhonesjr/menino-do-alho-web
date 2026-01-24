@@ -3820,6 +3820,18 @@ async function gerarRecibo(vendaId) {
         return '';
     }
 
+    // Buscar logo em base64
+    let logoB64 = null;
+    try {
+        const logoResponse = await fetch('/api/logo-base64', { credentials: 'same-origin' });
+        if (logoResponse.ok) {
+            const logoData = await logoResponse.json();
+            logoB64 = logoData.logo_b64;
+        }
+    } catch (e) {
+        console.warn('Erro ao buscar logo:', e);
+    }
+
     // Buscar todas as vendas com a mesma NF e cliente (recibo unificado)
     const vendasMesmaNF = vendas.filter(v => 
         v.nf === venda.nf && 
@@ -3834,57 +3846,64 @@ async function gerarRecibo(vendaId) {
     const totalGeral = vendasMesmaNF.reduce((sum, v) => sum + (v.totalVenda || 0), 0);
     const valorExtenso = numeroParaExtenso(totalGeral);
     
-    // Gerar linhas da tabela para todos os produtos
+    // Gerar linhas da tabela para todos os produtos (layout limpo, sem bordas)
     const linhasProdutos = vendasMesmaNF.map(v => `
         <tr>
-            <td style="border: 1px solid #000; padding: 8px;">${v.produto || 'Produto não especificado'}</td>
-            <td style="border: 1px solid #000; padding: 8px; text-align: center;">${v.quantidade || 0}</td>
-            <td style="border: 1px solid #000; padding: 8px; text-align: right;">${(v.precoVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-            <td style="border: 1px solid #000; padding: 8px; text-align: right; font-weight: bold;">${(v.totalVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td style="padding: 3px; font-size: 10px; text-align: left;">${v.produto || 'Produto não especificado'}</td>
+            <td style="padding: 3px; font-size: 10px; text-align: center;">${v.quantidade || 0}</td>
+            <td style="padding: 3px; font-size: 10px; text-align: right;">${(v.precoVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td style="padding: 3px; font-size: 10px; text-align: right; font-weight: bold;">${(v.totalVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
         </tr>
     `).join('');
 
-    const reciboHTML = `
-        <div style="max-width: 210mm; margin: 0 auto; padding: 20mm; background: white; font-family: Arial, sans-serif; color: #000;">
+    // Função auxiliar para gerar uma via completa (layout limpo anterior, compactado)
+    const gerarVia = (tituloVia) => {
+        const logoHTML = logoB64 
+            ? `<img src="data:image/png;base64,${logoB64}" style="max-height: 50px; display: block; margin: 0 auto 3px auto;">`
+            : `<span style="font-size: 20px;">🧄</span>`;
+        
+        return `
+        <!-- ${tituloVia} -->
+        <div style="width: 100%; margin-bottom: 5px;">
             <!-- Cabeçalho -->
-            <div style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 15px; margin-bottom: 20px;">
-                <div style="margin-bottom: 10px;">
-                    <span style="font-size: 48px;">🧄</span>
+            <div style="text-align: center; border-bottom: 2px solid #000; padding-bottom: 5px; margin-bottom: 5px;">
+                <div style="margin-bottom: 3px;">
+                    ${logoHTML}
                 </div>
-                <h1 style="font-size: 28px; font-weight: bold; margin: 10px 0 5px 0; color: #000;">MENINO DO ALHO</h1>
-                <p style="font-size: 16px; margin-top: 5px; font-weight: 600;">RECIBO DE VENDA</p>
+                <h1 style="font-size: 18px; font-weight: bold; margin: 3px 0 2px 0; color: #000;">MENINO DO ALHO</h1>
+                <p style="font-size: 10px; margin-top: 2px; font-weight: 600;">RECIBO DE VENDA</p>
             </div>
 
             <!-- Dados da Empresa -->
-            <div style="margin-bottom: 20px; font-size: 12px;">
-                <p style="margin: 5px 0;"><strong>Empresa:</strong> ${empresa.razaoSocial}</p>
-                <p style="margin: 5px 0;"><strong>CNPJ:</strong> ${empresa.cnpj}</p>
-                <p style="margin: 5px 0;"><strong>Endereço:</strong> ${empresa.endereco}</p>
+            <div style="margin-bottom: 4px; font-size: 10px;">
+                <p style="margin: 1px 0;"><strong>Empresa:</strong> ${empresa.razaoSocial}</p>
+                <p style="margin: 1px 0;"><strong>CNPJ:</strong> ${empresa.cnpj}</p>
+                <p style="margin: 1px 0;"><strong>Endereço:</strong> ${empresa.endereco}</p>
             </div>
 
             <!-- Dados da Venda -->
-            <div style="margin-bottom: 20px; font-size: 12px;">
-                <p style="margin: 5px 0;"><strong>Nota Fiscal:</strong> ${venda.nf || 'N/A'}</p>
-                <p style="margin: 5px 0;"><strong>Data de Emissão:</strong> ${dataEmissao}</p>
-                <p style="margin: 5px 0;"><strong>Quantidade de Itens:</strong> ${vendasMesmaNF.length}</p>
+            <div style="margin-bottom: 4px; font-size: 10px;">
+                <p style="margin: 1px 0;"><strong>Nota Fiscal:</strong> ${venda.nf || 'N/A'}</p>
+                <p style="margin: 1px 0;"><strong>Data de Emissão:</strong> ${dataEmissao}</p>
+                <p style="margin: 1px 0;"><strong>Quantidade de Itens:</strong> ${vendasMesmaNF.length}</p>
             </div>
 
             <!-- Dados do Cliente -->
-            <div style="margin-bottom: 20px; background: #f5f5f5; padding: 15px; border: 1px solid #000; font-size: 12px;">
-                <p style="margin: 5px 0;"><strong>Cliente:</strong> ${cliente.nome}</p>
-                <p style="margin: 5px 0;"><strong>Razão Social:</strong> ${cliente.razaoSocial || cliente.nome}</p>
-                <p style="margin: 5px 0;"><strong>CNPJ/CPF:</strong> ${cliente.cnpj || 'N/A'}</p>
-                <p style="margin: 5px 0;"><strong>Cidade:</strong> ${cliente.cidade || 'N/A'}</p>
+            <div style="margin-bottom: 4px; background: #f5f5f5; padding: 4px; border: 1px solid #ddd; font-size: 10px;">
+                <p style="margin: 1px 0;"><strong>Cliente:</strong> ${cliente.nome}</p>
+                <p style="margin: 1px 0;"><strong>Razão Social:</strong> ${cliente.razaoSocial || cliente.nome}</p>
+                <p style="margin: 1px 0;"><strong>CNPJ/CPF:</strong> ${cliente.cnpj || 'N/A'}</p>
+                <p style="margin: 1px 0;"><strong>Cidade:</strong> ${cliente.cidade || 'N/A'}</p>
             </div>
 
-            <!-- Tabela de Produtos -->
-            <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 12px;">
+            <!-- Tabela de Produtos (sem bordas, layout limpo) -->
+            <table style="width: 100%; border-collapse: collapse; margin-bottom: 4px; font-size: 10px;">
                 <thead>
-                    <tr>
-                        <th style="border: 1px solid #000; padding: 8px; background: #e0e0e0; font-weight: bold; text-align: left;">Descrição do Produto</th>
-                        <th style="border: 1px solid #000; padding: 8px; background: #e0e0e0; font-weight: bold; text-align: center; width: 80px;">Quantidade</th>
-                        <th style="border: 1px solid #000; padding: 8px; background: #e0e0e0; font-weight: bold; text-align: right; width: 100px;">Preço Unitário</th>
-                        <th style="border: 1px solid #000; padding: 8px; background: #e0e0e0; font-weight: bold; text-align: right; width: 100px;">Total</th>
+                    <tr style="border-bottom: 1px solid #000;">
+                        <th style="padding: 3px; font-weight: bold; text-align: left;">Descrição do Produto</th>
+                        <th style="padding: 3px; font-weight: bold; text-align: center; width: 60px;">Quantidade</th>
+                        <th style="padding: 3px; font-weight: bold; text-align: right; width: 80px;">Preço Unitário</th>
+                        <th style="padding: 3px; font-weight: bold; text-align: right; width: 80px;">Total</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -3893,20 +3912,32 @@ async function gerarRecibo(vendaId) {
             </table>
 
             <!-- Total -->
-            <div style="text-align: right; font-size: 14px; font-weight: bold; margin-bottom: 20px;">
+            <div style="text-align: right; font-size: 10px; font-weight: bold; margin-bottom: 4px;">
                 <p style="margin: 0;"><strong>Total: ${totalGeral.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong></p>
             </div>
 
             <!-- Valor por Extenso -->
-            <div style="margin-bottom: 30px; font-size: 12px; border-top: 1px solid #000; padding-top: 10px; padding-bottom: 10px;">
+            <div style="margin-bottom: 5px; font-size: 10px; border-top: 1px solid #ddd; padding-top: 3px; padding-bottom: 3px;">
                 <p style="margin: 0;"><strong>Valor por extenso:</strong> ${valorExtenso}</p>
             </div>
 
             <!-- Assinatura -->
-            <div style="margin-top: 80px; text-align: center; border-top: 1px solid #000; padding-top: 15px;">
-                <p style="margin: 60px 0 10px 0;">_________________________________</p>
-                <p style="margin: 5px 0; font-weight: bold;">Assinatura do Recebedor</p>
+            <div style="margin-top: 10px; text-align: center; border-top: 1px solid #ddd; padding-top: 5px;">
+                <p style="margin: 8px 0 3px 0;">_________________________________</p>
+                <p style="margin: 1px 0; font-weight: bold; font-size: 10px;">Assinatura do Recebedor</p>
             </div>
+        </div>
+    `;
+    };
+
+    const reciboHTML = `
+        <div style="width: 200mm; height: 287mm; margin: 0; padding: 0; background: white; font-family: Arial, sans-serif; font-size: 10px; color: #000; box-sizing: border-box; overflow: hidden;">
+            ${gerarVia('VIA DO CLIENTE')}
+            
+            <!-- Linha de Corte Pontilhada -->
+            <div style="border-bottom: 2px dashed #999; margin: 3mm 0; width: 100%;"></div>
+            
+            ${gerarVia('VIA DO ENTREGADOR/ARQUIVO')}
         </div>
     `;
 
@@ -3952,22 +3983,27 @@ async function imprimirRecibo(vendaId) {
             .replace(/\s+/g, ' ') // Remove espaços múltiplos
             .trim();
         
-        // Configurações do PDF
+        // Configurações do PDF (margens mínimas para caber tudo em uma página)
         const opt = {
-            margin: [10, 10, 10, 10],
+            margin: [0, 0, 0, 0],
             filename: `Recibo - ${nomeClienteSanitizado}.pdf`,
             image: { type: 'jpeg', quality: 0.98 },
             html2canvas: { 
                 scale: 2,
                 useCORS: true,
                 logging: false,
-                letterRendering: true
+                letterRendering: true,
+                windowWidth: 794, // 210mm em pixels (96 DPI)
+                windowHeight: 1123, // 297mm em pixels (96 DPI)
+                allowTaint: false
             },
             jsPDF: { 
                 unit: 'mm', 
                 format: 'a4', 
-                orientation: 'portrait' 
-            }
+                orientation: 'portrait',
+                compress: true
+            },
+            pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
         };
         
         // Gerar e baixar PDF

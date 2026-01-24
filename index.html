@@ -179,13 +179,14 @@
 
         /* Estilos para o Recibo */
         .recibo-impressao {
-            max-width: 210mm;
+            width: 210mm;
             min-height: 297mm;
-            margin: 0 auto;
-            padding: 20mm;
+            margin: 0;
+            padding: 0;
             background: white;
             font-family: 'Arial', sans-serif;
             color: #000;
+            box-sizing: border-box;
         }
 
         .recibo-impressao .cabecalho {
@@ -333,10 +334,11 @@
                 page-break-after: avoid;
             }
 
-            /* Para papel térmico 80mm */
+            /* Para papel A4 - margens mínimas para caber tudo em 1 página */
             @page {
                 size: A4;
-                margin: 0;
+                margin: 5mm;
+                padding: 0;
             }
 
             /* Ocultar botões e elementos não necessários */
@@ -389,13 +391,16 @@
         <div class="container mx-auto px-4 py-4">
             <div class="flex items-center justify-center">
                 <div class="text-center">
-                    <div id="logoHeader" class="h-24 mx-auto mb-2 flex items-center justify-center" style="display: none;">
-                        <img src="logo.png" alt="Menino do Alho" class="h-24 mx-auto" style="max-width: 200px;" onerror="this.style.display='none'; document.getElementById('logoFallback').style.display='flex';">
+                    <div class="flex flex-col items-center gap-3">
+                        <div id="logoHeader" class="flex items-center justify-center w-16 h-16 rounded-lg border-2 border-gray-200 shadow-sm overflow-hidden bg-white">
+                            <img src="/static/img/logo.jpg.png" alt="Logo Menino do Alho" class="w-full h-full object-contain" onerror="document.getElementById('logoHeader').style.display='none'; document.getElementById('logoFallback').style.display='flex';">
+                        </div>
+                        <div id="logoFallback" class="hidden flex w-16 h-16 items-center justify-center rounded-lg border-2 border-gray-200 bg-gray-50" style="color: #2d5a27;">
+                            <span class="text-4xl">🧄</span>
+                        </div>
+                        <h1 class="text-2xl font-bold" style="color: #2d5a27;">Menino do Alho</h1>
+                        <p class="text-gray-600 text-sm mt-0">Gestão de Vendas e Estoque</p>
                     </div>
-                    <h1 id="logoFallback" class="text-3xl font-bold flex items-center justify-center gap-3" style="color: #2d5a27;">
-                        <span class="text-5xl">🧄</span> Menino do Alho
-                    </h1>
-                    <p class="text-gray-600 mt-2">Gestão de Vendas e Estoque</p>
                 </div>
             </div>
         </div>

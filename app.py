@@ -15,6 +15,7 @@ from dotenv import load_dotenv
 import sqlite3
 import os
 import io
+import base64
 from datetime import datetime, timedelta
 import json
 import re
@@ -1571,6 +1572,27 @@ def verificar_estoque():
         }), 200
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+# ============================================
+# LOGO BASE64 (para PDF)
+# ============================================
+
+@app.route('/api/logo-base64', methods=['GET'])
+@login_required
+def get_logo_base64():
+    """Retorna a logo em base64 para uso em PDFs"""
+    try:
+        logo_path = os.path.join('static', 'img', 'logo.jpg.png')
+        if not os.path.exists(logo_path):
+            # Fallback: retornar None se não encontrar
+            return jsonify({'logo_b64': None}), 200
+        
+        with open(logo_path, 'rb') as f:
+            logo_data = f.read()
+            logo_b64 = base64.b64encode(logo_data).decode('utf-8')
+            return jsonify({'logo_b64': logo_b64}), 200
+    except Exception as e:
+        return jsonify({'logo_b64': None, 'error': str(e)}), 200
 
 # ============================================
 # DASHBOARD (KPIs e dados para gráficos)
