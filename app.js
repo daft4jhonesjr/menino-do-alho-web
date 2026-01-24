@@ -215,12 +215,19 @@ async function carregarClientes() {
     tabela.innerHTML = '';
     
     if (clientes.length === 0) {
-        tabela.innerHTML = '<tr><td colspan="7" class="px-4 py-4 text-center text-gray-500">Nenhum cliente cadastrado</td></tr>';
+        tabela.innerHTML = '<tr><td colspan="8" class="px-4 py-4 text-center text-gray-500">Nenhum cliente cadastrado</td></tr>';
+        atualizarBotaoExcluirClientes();
         return;
     }
     
     const isViewer = (window.userRole || '').toLowerCase() === 'viewer';
-    clientes.forEach(cliente => {
+    const selectAll = document.getElementById('clientesSelectAll');
+    if (selectAll) {
+        selectAll.classList.toggle('hidden', isViewer);
+        selectAll.checked = false;
+        selectAll.indeterminate = false;
+    }
+    clientes.forEach((cliente, index) => {
         if (!cliente.razaoSocial && cliente.razao_social) {
             cliente.razaoSocial = cliente.razao_social;
         }
@@ -233,8 +240,13 @@ async function carregarClientes() {
             </button>
         `;
         const row = document.createElement('tr');
-        row.className = 'hover:bg-gray-100';
+        row.className = `${index % 2 === 0 ? 'bg-white' : 'bg-gray-50'} hover:bg-gray-100`;
+        const checkboxClasse = isViewer ? 'hidden' : '';
+        const checkboxDisabled = isViewer ? 'disabled' : '';
         row.innerHTML = `
+            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">
+                <input type="checkbox" class="client-checkbox ${checkboxClasse}" value="${cliente.id}" ${checkboxDisabled}>
+            </td>
             <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${cliente.id || ''}</td>
             <td class="px-4 py-3 whitespace-nowrap text-sm">
                 <button onclick="abrirHistoricoCliente(${cliente.id})" class="text-green-600 hover:text-green-800 font-semibold hover:underline cursor-pointer" title="Ver histórico completo">
@@ -249,6 +261,62 @@ async function carregarClientes() {
         `;
         tabela.appendChild(row);
     });
+
+    inicializarCheckboxesClientes();
+}
+
+function inicializarCheckboxesClientes() {
+    const selectAll = document.getElementById('clientesSelectAll');
+    const checkboxes = Array.from(document.querySelectorAll('.client-checkbox'));
+
+    if (selectAll) {
+        selectAll.checked = checkboxes.length > 0 && checkboxes.every(cb => cb.checked);
+    }
+
+    checkboxes.forEach(cb => {
+        cb.addEventListener('change', atualizarBotaoExcluirClientes);
+    });
+
+    atualizarBotaoExcluirClientes();
+}
+
+function atualizarBotaoExcluirClientes() {
+    const btn = document.getElementById('btnExcluirClientesSelecionados');
+    const selectAll = document.getElementById('clientesSelectAll');
+    const checkboxes = Array.from(document.querySelectorAll('.client-checkbox'));
+    const anyChecked = checkboxes.some(cb => cb.checked);
+
+    if (btn) {
+        btn.hidden = !anyChecked;
+    }
+    if (selectAll) {
+        selectAll.checked = checkboxes.length > 0 && checkboxes.every(cb => cb.checked);
+        selectAll.indeterminate = !selectAll.checked && anyChecked;
+    }
+}
+
+async function excluirClientesSelecionados() {
+    const checkboxes = Array.from(document.querySelectorAll('.client-checkbox:checked'));
+    const ids = checkboxes.map(cb => parseInt(cb.value)).filter(Boolean);
+
+    if (ids.length === 0) {
+        mostrarNotificacao('Selecione ao menos um cliente.', 'warning');
+        return;
+    }
+
+    if (!confirm(`Deseja excluir ${ids.length} cliente(s) selecionado(s)?`)) {
+        return;
+    }
+
+    try {
+        const ok = await Storage.deleteClientesEmMassa(ids);
+        if (ok) {
+            await carregarClientes();
+            mostrarNotificacao('Clientes excluídos com sucesso!', 'success');
+        }
+    } catch (error) {
+        mostrarNotificacao(error.message || 'Erro ao excluir clientes.', 'error');
+    }
 }
 
 async function salvarCliente(e) {
@@ -2796,6 +2864,22 @@ document.addEventListener('DOMContentLoaded', async () => {
         console.log('✅ Event listener de cliente adicionado');
     } else {
         console.error('❌ Formulário de cliente não encontrado!');
+    }
+
+    const selectAllClientes = document.getElementById('clientesSelectAll');
+    if (selectAllClientes) {
+        selectAllClientes.addEventListener('change', (e) => {
+            const marcado = e.target.checked;
+            document.querySelectorAll('.client-checkbox').forEach(cb => {
+                cb.checked = marcado;
+            });
+            atualizarBotaoExcluirClientes();
+        });
+    }
+
+    const btnExcluirClientesSelecionados = document.getElementById('btnExcluirClientesSelecionados');
+    if (btnExcluirClientesSelecionados) {
+        btnExcluirClientesSelecionados.addEventListener('click', excluirClientesSelecionados);
     }
     
     if (formProduto) {

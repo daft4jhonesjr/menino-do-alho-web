@@ -583,6 +583,41 @@ def delete_cliente(cliente_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/excluir_clientes_massa', methods=['POST'])
+@login_required
+@require_can_edit
+def excluir_clientes_massa():
+    """Excluir clientes em massa a partir de uma lista de IDs."""
+    try:
+        data = request.json or {}
+        ids = data.get('ids') or []
+        ids = [int(i) for i in ids if str(i).isdigit()]
+        if not ids:
+            return jsonify({'error': 'Nenhum ID válido fornecido.'}), 400
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        try:
+            if IS_POSTGRES:
+                cursor.execute('DELETE FROM clientes WHERE id = ANY(%s::int[])', (ids,))
+            else:
+                placeholders = ','.join(['?'] * len(ids))
+                cursor.execute(f'DELETE FROM clientes WHERE id IN ({placeholders})', ids)
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            msg = str(e).lower()
+            if 'foreign key' in msg or 'violates foreign key constraint' in msg or 'constraint failed' in msg:
+                return jsonify({'error': 'Não é possível excluir clientes com vendas registradas.'}), 400
+            raise
+        finally:
+            conn.close()
+
+        cache.clear()
+        return jsonify({'deleted': len(ids)}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 @app.route('/api/clientes/<int:cliente_id>/vendas', methods=['GET'])
 @login_required
 def get_vendas_cliente(cliente_id):

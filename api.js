@@ -110,6 +110,10 @@ const ClientesAPI = {
     delete: async (id) => {
         return await apiRequest(`/clientes/${id}`, 'DELETE');
     },
+
+    deleteBulk: async (ids) => {
+        return await apiRequest('/excluir_clientes_massa', 'POST', { ids });
+    },
     
     importar: async (clientes) => {
         return await apiRequest('/clientes/importar', 'POST', { clientes });
@@ -266,6 +270,18 @@ const Storage = {
         } catch (error) {
             console.error('Erro ao excluir cliente:', error);
             mostrarNotificacao('Erro ao excluir cliente: ' + error.message, 'error');
+            return false;
+        }
+    },
+
+    // Excluir clientes em massa
+    deleteClientesEmMassa: async (ids) => {
+        try {
+            await ClientesAPI.deleteBulk(ids);
+            return true;
+        } catch (error) {
+            console.error('Erro ao excluir clientes em massa:', error);
+            mostrarNotificacao(error.message || 'Erro ao excluir clientes em massa.', 'error');
             return false;
         }
     },
