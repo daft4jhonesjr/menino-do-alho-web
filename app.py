@@ -69,7 +69,7 @@ if IS_POSTGRES:
 
         def close(self):
             # Em request: teardown faz putconn; evita double-put.
-            if has_request_context() and getattr(g, 'db_conn', None) is self:
+            if has_request_context() and 'db_conn' in g and g.db_conn is self:
                 return
             self._pool.putconn(self._conn)
 
@@ -89,9 +89,10 @@ def _adapt_sql(sql: str) -> str:
 
 
 def get_db_connection():
-    """Obter conexão com o banco de dados (PostgreSQL via pool ou SQLite)."""
+    """Obter conexão com o banco de dados (PostgreSQL via pool ou SQLite).
+    Em request: reutiliza g.db_conn se existir; senão getconn, guarda em g e retorna."""
     if IS_POSTGRES:
-        if has_request_context() and getattr(g, 'db_conn', None) is not None:
+        if has_request_context() and 'db_conn' in g:
             return g.db_conn
         raw = db_pool.getconn()
         wrapped = _PooledConnection(raw, db_pool)
@@ -105,13 +106,13 @@ def get_db_connection():
 
 @app.teardown_appcontext
 def _teardown_db(exception=None):
-    """Devolve conexão ao pool ao fim do request (PostgreSQL)."""
+    """Devolve conexão ao pool ao fim de cada request (sucesso ou erro)."""
     if not IS_POSTGRES:
         return
-    if has_request_context() and getattr(g, 'db_conn', None) is not None:
-        w = g.db_conn
-        g.db_conn = None
-        db_pool.putconn(w._conn)
+    if 'db_conn' in g:
+        raw = g.db_conn._conn
+        del g.db_conn
+        db_pool.putconn(raw)
 
 
 def db_execute(conn, sql: str, params=None, fetchone=False, fetchall=False):
@@ -179,7 +180,6 @@ class User(UserMixin):
     def get_by_id(user_id):
         conn = get_db_connection()
         row = db_execute(conn, 'SELECT id, username, password_hash, role FROM usuarios WHERE id = ?', (user_id,), fetchone=True)
-        conn.close()
         if row is None:
             return None
         r = dict(row) if not IS_POSTGRES else row
@@ -189,7 +189,6 @@ class User(UserMixin):
     def get_by_username(username):
         conn = get_db_connection()
         row = db_execute(conn, 'SELECT id, username, password_hash, role FROM usuarios WHERE username = ?', (username,), fetchone=True)
-        conn.close()
         if row is None:
             return None
         r = dict(row) if not IS_POSTGRES else row
@@ -199,7 +198,6 @@ class User(UserMixin):
     def get_all():
         conn = get_db_connection()
         rows = db_execute(conn, 'SELECT id, username, role FROM usuarios ORDER BY id', fetchall=True)
-        conn.close()
         out = []
         for r in rows or []:
             d = dict(r) if not IS_POSTGRES else r
@@ -211,13 +209,11 @@ class User(UserMixin):
         conn = get_db_connection()
         db_execute(conn, 'UPDATE usuarios SET role = ? WHERE id = ?', (role, user_id))
         conn.commit()
-        conn.close()
 
     @staticmethod
     def get_profile(user_id):
         conn = get_db_connection()
         row = db_execute(conn, 'SELECT id, username, role, email FROM usuarios WHERE id = ?', (user_id,), fetchone=True)
-        conn.close()
         if row is None:
             return None
         d = dict(row) if not IS_POSTGRES else row
@@ -238,7 +234,6 @@ class User(UserMixin):
             params.append(user_id)
             cur.execute(_adapt_sql('UPDATE usuarios SET ' + ', '.join(updates) + ' WHERE id = ?'), params)
         conn.commit()
-        conn.close()
 
 # -----------------------------------------------------------------------------
 # LoginManager
