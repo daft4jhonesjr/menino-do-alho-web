@@ -12,9 +12,12 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
 import sqlite3
 import os
+import io
 from datetime import datetime, timedelta
 import json
 import re
+
+import pandas as pd
 
 app = Flask(__name__, static_folder='.', static_url_path='', template_folder='templates')
 CORS(app)  # Permitir requisições do frontend
@@ -612,52 +615,77 @@ def get_historico_produto():
 @login_required
 @require_can_edit
 def importar_clientes():
-    """Importar lista de clientes (verificar CNPJ duplicado)"""
+    """Importar lista de clientes via upload de arquivo (CSV ou Excel). Apenas admin/editor."""
     try:
-        data = request.json
-        clientes = data.get('clientes', [])
+        f = request.files.get('arquivo')
+        if not f or f.filename == '':
+            return jsonify({'error': 'Nenhum arquivo enviado. Selecione um CSV ou Excel.'}), 400
         
-        if not clientes or len(clientes) == 0:
-            return jsonify({'error': 'Lista de clientes vazia'}), 400
+        buf = io.BytesIO(f.read())
+        fn = (f.filename or '').lower()
+        
+        if fn.endswith('.csv'):
+            df = pd.read_csv(buf, sep=None, engine='python', encoding='utf-8', on_bad_lines='skip')
+        elif fn.endswith(('.xlsx', '.xls')):
+            df = pd.read_excel(buf, engine='openpyxl' if fn.endswith('.xlsx') else None)
+        else:
+            return jsonify({'error': 'Formato não suportado. Use .csv, .xlsx ou .xls.'}), 400
+        
+        df = df.astype(str).replace('nan', '')
+        cols = [c.strip().lower() for c in df.columns]
+        col_map = {}
+        for want, aliases in [
+            ('nome', ['nome', 'name']),
+            ('razao_social', ['razao social', 'razao_social', 'razão social']),
+            ('cnpj', ['cnpj']),
+            ('cidade', ['cidade', 'city']),
+        ]:
+            for a in aliases:
+                if a in cols:
+                    col_map[want] = df.columns[cols.index(a)]
+                    break
+            if want not in col_map and len(df.columns) >= 4:
+                col_map['nome'] = df.columns[0]
+                col_map['razao_social'] = df.columns[1]
+                col_map['cnpj'] = df.columns[2]
+                col_map['cidade'] = df.columns[3]
+                break
+        
+        if not col_map or len(col_map) < 4:
+            return jsonify({'error': 'Arquivo deve ter colunas: Nome, Razão Social, CNPJ, Cidade (ou 4 primeiras).'}), 400
         
         conn = get_db_connection()
         cursor = conn.cursor()
         created_by = current_user.username if current_user.is_authenticated else None
-        
         criados = 0
         atualizados = 0
         erros = []
         
-        for idx, cliente_data in enumerate(clientes):
+        for idx, row in df.iterrows():
             try:
-                nome = cliente_data.get('nome', '').strip()
-                razao_social = cliente_data.get('razaoSocial', '').strip()
-                cnpj = cliente_data.get('cnpj', '').strip()
-                cidade = cliente_data.get('cidade', '').strip()
-                
+                nome = str(row[col_map['nome']]).strip()
+                razao_social = str(row[col_map['razao_social']]).strip()
+                cnpj = str(row[col_map['cnpj']]).strip()
+                cidade = str(row[col_map['cidade']]).strip()
                 if not nome or not razao_social or not cnpj or not cidade:
                     erros.append(f'Linha {idx + 1}: Campos obrigatórios vazios')
                     continue
-                
                 cnpj_limpo = re.sub(r'\D', '', cnpj)
-                cursor.execute('SELECT id FROM clientes WHERE REPLACE(REPLACE(REPLACE(REPLACE(cnpj, ".", ""), "/", ""), "-", ""), " ", "") = ?', (cnpj_limpo,))
+                cursor.execute(_adapt_sql(
+                    "SELECT id FROM clientes WHERE REPLACE(REPLACE(REPLACE(REPLACE(cnpj, '.', ''), '/', ''), '-', ''), ' ', '') = ?"
+                ), (cnpj_limpo,))
                 cliente_existente = cursor.fetchone()
-                
                 if cliente_existente:
-                    cliente_id = cliente_existente['id']
-                    cursor.execute('''
-                        UPDATE clientes 
-                        SET nome = ?, razao_social = ?, cidade = ?, updated_at = CURRENT_TIMESTAMP
-                        WHERE id = ?
-                    ''', (nome, razao_social, cidade, cliente_id))
+                    fid = cliente_existente['id']
+                    cursor.execute(_adapt_sql('''
+                        UPDATE clientes SET nome = ?, razao_social = ?, cidade = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?
+                    '''), (nome, razao_social, cidade, fid))
                     atualizados += 1
                 else:
-                    cursor.execute('''
-                        INSERT INTO clientes (nome, razao_social, cnpj, cidade, created_by)
-                        VALUES (?, ?, ?, ?, ?)
-                    ''', (nome, razao_social, cnpj, cidade, created_by))
+                    cursor.execute(_adapt_sql('''
+                        INSERT INTO clientes (nome, razao_social, cnpj, cidade, created_by) VALUES (?, ?, ?, ?, ?)
+                    '''), (nome, razao_social, cnpj, cidade, created_by))
                     criados += 1
-                    
             except Exception as e:
                 erros.append(f'Linha {idx + 1}: {str(e)}')
                 continue
@@ -668,7 +696,7 @@ def importar_clientes():
         return jsonify({
             'criados': criados,
             'atualizados': atualizados,
-            'total': len(clientes),
+            'total': len(df),
             'erros': erros
         }), 200
         
