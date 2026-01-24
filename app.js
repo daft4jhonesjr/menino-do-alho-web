@@ -543,6 +543,95 @@ function setupImportarArquivo() {
     });
 }
 
+function setupImportarProdutos() {
+    const form = document.getElementById('formImportarProdutos');
+    const input = document.getElementById('inputImportarProdutos');
+    if (!form || !input) return;
+    form.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const file = input.files && input.files[0];
+        if (!file) {
+            mostrarNotificacao('❌ Selecione um arquivo .csv antes de importar.', 'error');
+            return;
+        }
+        const fd = new FormData(form);
+        try {
+            mostrarNotificacao('⏳ Importando produtos...', 'info');
+            const r = await fetch('/api/produtos/importar', {
+                method: 'POST',
+                credentials: 'same-origin',
+                body: fd
+            });
+            if (r.status === 401) {
+                window.location.href = '/login';
+                return;
+            }
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) {
+                mostrarNotificacao('❌ Erro: ' + (data.error || r.statusText), 'error');
+                return;
+            }
+            let msg = `✅ ${data.criados || 0} produto(s) importado(s) com sucesso.`;
+            if (data.erros && data.erros.length) msg += ` ${data.erros.length} linha(s) com erro.`;
+            mostrarNotificacao(msg, 'success');
+            form.reset();
+            await carregarProdutos();
+        } catch (e) {
+            console.error('Erro ao importar produtos:', e);
+            mostrarNotificacao('❌ Erro ao importar: ' + (e.message || 'Falha na requisição.'), 'error');
+        }
+    });
+}
+
+function setupImportarVendas() {
+    const form = document.getElementById('formImportarVendas');
+    const input = document.getElementById('inputImportarVendas');
+    if (!form || !input) return;
+    
+    input.addEventListener('change', async function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        
+        const fd = new FormData(form);
+        try {
+            mostrarNotificacao('⏳ Importando vendas...', 'info');
+            const r = await fetch('/api/vendas/importar', {
+                method: 'POST',
+                credentials: 'same-origin',
+                body: fd
+            });
+            if (r.status === 401) {
+                window.location.href = '/login';
+                return;
+            }
+            const data = await r.json().catch(() => ({}));
+            if (!r.ok) {
+                mostrarNotificacao('❌ Erro: ' + (data.error || r.statusText), 'error');
+                form.reset();
+                return;
+            }
+            let msg = `✅ ${data.criados || 0} venda(s) importada(s) com sucesso.`;
+            if (data.erros && data.erros.length) {
+                msg += ` ${data.erros.length} linha(s) com erro.`;
+                console.warn('Erros na importação:', data.erros);
+            }
+            if (data.avisos && data.avisos.length) {
+                msg += ` ${data.avisos.length} aviso(s) (estoque negativo).`;
+                console.warn('Avisos na importação:', data.avisos);
+            }
+            mostrarNotificacao(msg, 'success');
+            form.reset();
+            await carregarVendas();
+            await carregarProdutos();
+            await atualizarDashboard();
+        } catch (e) {
+            console.error('Erro ao importar vendas:', e);
+            mostrarNotificacao('❌ Erro ao importar: ' + (e.message || 'Falha na requisição.'), 'error');
+            form.reset();
+        }
+    });
+}
+
 // ============================================
 // MÓDULO DE PRODUTOS
 // ============================================
@@ -731,23 +820,39 @@ function calcularTotalProduto() {
 }
 
 
+let produtosFiltrados = [];
+let paginaAtualProdutos = 1;
+const itensPorPaginaProdutos = 20;
+
 async function carregarProdutos() {
-    const produtos = await Storage.getProdutos();
-    const vendas = await Storage.getVendas();
-    const tabela = document.getElementById('tabelaProdutos');
+    const todosProdutos = await Storage.getProdutos();
     
-    console.log('Produtos carregados:', produtos);
-    
-    if (produtos.length > 0) {
-        produtoIdCounter = Math.max(...produtos.map(p => p.id)) + 1;
+    if (todosProdutos.length > 0) {
+        produtoIdCounter = Math.max(...todosProdutos.map(p => p.id)) + 1;
     }
     
+    produtosFiltrados = todosProdutos;
+    paginaAtualProdutos = 1;
+    await renderizarProdutos();
+}
+
+async function renderizarProdutos() {
+    const tabela = document.getElementById('tabelaProdutos');
     tabela.innerHTML = '';
     
-    if (produtos.length === 0) {
-        tabela.innerHTML = '<tr><td colspan="10" class="px-4 py-4 text-center text-gray-500">Nenhuma entrada de produto registrada</td></tr>';
+    if (produtosFiltrados.length === 0) {
+        tabela.innerHTML = '<tr><td colspan="11" class="px-4 py-2 text-center text-gray-500">Nenhuma entrada de produto registrada</td></tr>';
+        document.getElementById('paginacaoProdutos').innerHTML = '';
+        atualizarBotaoExcluirProdutos();
         return;
     }
+    
+    const totalPaginas = Math.ceil(produtosFiltrados.length / itensPorPaginaProdutos);
+    const inicio = (paginaAtualProdutos - 1) * itensPorPaginaProdutos;
+    const fim = inicio + itensPorPaginaProdutos;
+    const produtosPagina = produtosFiltrados.slice(inicio, fim);
+    
+    const vendas = await Storage.getVendas();
     
     // Calcular vendas por produto (agrupar por nome do produto)
     const vendasPorProduto = {};
@@ -761,7 +866,7 @@ async function carregarProdutos() {
     
     // Calcular entradas por produto (agrupar por nome do produto)
     const entradasPorProduto = {};
-    produtos.forEach(produto => {
+    produtosFiltrados.forEach(produto => {
         const nomeProduto = produto.nome;
         if (!entradasPorProduto[nomeProduto]) {
             entradasPorProduto[nomeProduto] = 0;
@@ -769,47 +874,41 @@ async function carregarProdutos() {
         entradasPorProduto[nomeProduto] += produto.quantidade || 0;
     });
     
-    // Processar cada entrada de produto
-    produtos.forEach((produto, index) => {
-        // Debug: verificar se campos estão corretos
+    const isViewer = (window.userRole || '').toLowerCase() === 'viewer';
+    const selectAll = document.getElementById('produtosSelectAll');
+    if (selectAll) {
+        selectAll.classList.toggle('hidden', isViewer);
+        selectAll.checked = false;
+        selectAll.indeterminate = false;
+    }
+    
+    // Processar cada entrada de produto da página atual
+    produtosPagina.forEach((produto, index) => {
         if (!produto.precoCusto && produto.preco_custo) {
-            console.warn('Produto com preco_custo (snake_case) encontrado, convertendo:', produto);
             produto.precoCusto = produto.preco_custo;
         }
         if (!produto.dataChegada && produto.data_chegada) {
             produto.dataChegada = produto.data_chegada;
         }
         
-        // Calcular estoque disponível para este produto específico
-        // IMPORTANTE: O estoque é calculado por NOME do produto (não por entrada individual)
-        // pois múltiplas entradas podem ter o mesmo nome
         const nomeProduto = produto.nome;
         const totalEntrado = entradasPorProduto[nomeProduto] || 0;
         const totalVendido = vendasPorProduto[nomeProduto] || 0;
         const estoqueDisponivel = totalEntrado - totalVendido;
-        
-        // Determinar se está esgotado (estoque = 0)
         const estaEsgotado = estoqueDisponivel <= 0;
         
-        // Criar linha da tabela
         const row = document.createElement('tr');
-        
-        // Aplicar estilo baseado no estoque e manter zebra stripe
         if (estaEsgotado) {
-            // Linha esgotada: fundo vermelho claro
             row.className = 'bg-red-50 hover:bg-red-100';
         } else {
-            // Linha normal: zebra stripe alternado
             row.className = index % 2 === 0 ? 'bg-white hover:bg-gray-50' : 'bg-gray-50 hover:bg-gray-100';
         }
         
-        // Determinar cor do texto e status
         const corTexto = estaEsgotado ? 'text-red-700 font-semibold' : 'text-gray-900';
         const statusTexto = estaEsgotado ? '<span class="px-2 py-1 bg-red-600 text-white text-xs font-bold rounded">ESGOTADO</span>' : '<span class="px-2 py-1 bg-green-600 text-white text-xs font-semibold rounded">DISPONÍVEL</span>';
         const estoqueTexto = estaEsgotado ? `<span class="text-red-700 font-bold">0</span>` : `<span class="text-gray-900">${estoqueDisponivel}</span>`;
-        const isViewer = (window.userRole || '').toLowerCase() === 'viewer';
         const acoesProd = isViewer ? '<span class="text-gray-400 text-sm">—</span>' : `
-            <button onclick="editarProduto(${produto.id})" class="btn-icon text-green-600 hover:text-green-800 mr-3 transition-all duration-300" title="Editar produto">
+            <button onclick="editarProduto(${produto.id})" class="btn-icon text-green-600 hover:text-green-800 mr-2 transition-all duration-300" title="Editar produto">
                 <i class="fas fa-edit"></i> Editar
             </button>
             <button onclick="excluirProduto(${produto.id})" class="btn-icon text-red-600 hover:text-red-800 transition-all duration-300" title="Excluir produto">
@@ -817,30 +916,162 @@ async function carregarProdutos() {
             </button>
         `;
         
+        const checkboxClasse = isViewer ? 'hidden' : '';
+        const checkboxDisabled = isViewer ? 'disabled' : '';
+        const nomeSeguro = (produto.nome || '').replace(/'/g, "\\'");
+        
         row.innerHTML = `
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}">${produto.id || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}">
-                <button onclick="abrirHistoricoProduto('${(produto.nome || '').replace(/'/g, "\\'")}')" class="text-green-600 hover:text-green-800 font-semibold hover:underline cursor-pointer" title="Ver histórico e destino do produto">
+            <td class="px-4 py-2 whitespace-nowrap text-sm text-gray-900">
+                <input type="checkbox" class="produto-checkbox ${checkboxClasse}" value="${produto.id}" ${checkboxDisabled}>
+            </td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm ${corTexto}">${produto.id || ''}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm ${corTexto}">
+                <button onclick="abrirHistoricoProduto('${nomeSeguro}')" class="text-green-600 hover:text-green-800 font-semibold hover:underline cursor-pointer" title="Ver histórico e destino do produto">
                     ${produto.nome || ''}
                 </button>
             </td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}">${(produto.precoCusto || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}">${produto.quantidade || 0}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}">${(produto.total || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}">${formatarData(produto.dataChegada || produto.data_chegada || '')}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}">${produto.fornecedor || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${corTexto}" title="Total Entrado: ${totalEntrado} | Total Vendido: ${totalVendido}">
+            <td class="px-4 py-2 whitespace-nowrap text-sm ${corTexto}">${(produto.precoCusto || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm ${corTexto}">${produto.quantidade || 0}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm ${corTexto}">${(produto.total || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm ${corTexto}">${formatarData(produto.dataChegada || produto.data_chegada || '')}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm ${corTexto}">${produto.fornecedor || ''}</td>
+            <td class="px-4 py-2 whitespace-nowrap text-sm ${corTexto}" title="Total Entrado: ${totalEntrado} | Total Vendido: ${totalVendido}">
                 ${estoqueTexto}
             </td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm">
+            <td class="px-4 py-2 whitespace-nowrap text-sm">
                 ${statusTexto}
             </td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">
+            <td class="px-4 py-2 whitespace-nowrap text-sm font-medium">
                 ${acoesProd}
             </td>
         `;
         tabela.appendChild(row);
     });
+
+    inicializarCheckboxesProdutos();
+    renderizarPaginacaoProdutos(totalPaginas);
+}
+
+function inicializarCheckboxesProdutos() {
+    const selectAll = document.getElementById('produtosSelectAll');
+    const checkboxes = Array.from(document.querySelectorAll('.produto-checkbox'));
+
+    if (selectAll) {
+        selectAll.checked = checkboxes.length > 0 && checkboxes.every(cb => cb.checked);
+    }
+
+    checkboxes.forEach(cb => {
+        cb.addEventListener('change', atualizarBotaoExcluirProdutos);
+    });
+
+    atualizarBotaoExcluirProdutos();
+}
+
+function atualizarBotaoExcluirProdutos() {
+    const btn = document.getElementById('btnExcluirProdutosSelecionados');
+    const selectAll = document.getElementById('produtosSelectAll');
+    const checkboxes = Array.from(document.querySelectorAll('.produto-checkbox'));
+    const anyChecked = checkboxes.some(cb => cb.checked);
+
+    if (btn) {
+        btn.hidden = !anyChecked;
+    }
+    if (selectAll) {
+        selectAll.checked = checkboxes.length > 0 && checkboxes.every(cb => cb.checked);
+        selectAll.indeterminate = !selectAll.checked && anyChecked;
+    }
+}
+
+function renderizarPaginacaoProdutos(totalPaginas) {
+    const container = document.getElementById('paginacaoProdutos');
+    if (!container) return;
+    
+    if (totalPaginas <= 1) {
+        container.innerHTML = '';
+        return;
+    }
+    
+    const anterior = paginaAtualProdutos > 1 ? `
+        <button type="button" onclick="irParaPaginaProdutos(${paginaAtualProdutos - 1})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+            <i class="fas fa-chevron-left"></i> Anterior
+        </button>
+    ` : `
+        <button type="button" disabled class="px-3 py-1 border border-gray-200 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed">
+            <i class="fas fa-chevron-left"></i> Anterior
+        </button>
+    `;
+    
+    const proximo = paginaAtualProdutos < totalPaginas ? `
+        <button type="button" onclick="irParaPaginaProdutos(${paginaAtualProdutos + 1})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+            Próximo <i class="fas fa-chevron-right"></i>
+        </button>
+    ` : `
+        <button type="button" disabled class="px-3 py-1 border border-gray-200 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed">
+            Próximo <i class="fas fa-chevron-right"></i>
+        </button>
+    `;
+    
+    container.innerHTML = `
+        ${anterior}
+        <span class="px-4 py-1 text-sm font-medium text-gray-700">Página ${paginaAtualProdutos} de ${totalPaginas}</span>
+        ${proximo}
+    `;
+}
+
+async function irParaPaginaProdutos(pagina) {
+    const totalPaginas = Math.ceil(produtosFiltrados.length / itensPorPaginaProdutos);
+    if (pagina < 1 || pagina > totalPaginas) return;
+    paginaAtualProdutos = pagina;
+    await renderizarProdutos();
+}
+
+async function excluirProdutosSelecionados() {
+    const checkboxes = document.querySelectorAll('.produto-checkbox:checked');
+    const ids = Array.from(checkboxes).map(cb => cb.value);
+    console.log('IDs para excluir:', ids);
+    if (ids.length === 0) return;
+
+    const mensagem = ids.length === 1
+        ? 'Tem certeza que deseja excluir este produto selecionado?'
+        : `Tem certeza que deseja excluir estes ${ids.length} produtos selecionados?`;
+    if (!confirm(mensagem)) { return; }
+
+    const btn = document.getElementById('btnExcluirProdutosSelecionados');
+    const textoOriginal = btn ? btn.textContent : '';
+    if (btn) {
+        btn.textContent = 'Excluindo...';
+        btn.disabled = true;
+    }
+
+    try {
+        const response = await fetch('/api/produtos/excluir-massa', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ ids })
+        });
+
+        if (response.status === 401) {
+            window.location.href = '/login';
+            return;
+        }
+
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.error || 'Erro ao excluir produtos');
+        }
+
+        await carregarProdutos();
+        if (btn) btn.hidden = true;
+        mostrarNotificacao('Produtos excluídos com sucesso!', 'success');
+    } catch (error) {
+        mostrarNotificacao(error.message || 'Erro ao excluir produtos.', 'error');
+    } finally {
+        if (btn) {
+            btn.textContent = textoOriginal || 'Excluir Selecionados';
+            btn.disabled = false;
+        }
+    }
 }
 
 async function salvarProduto(e) {
@@ -1307,28 +1538,63 @@ async function calcularVenda() {
     await atualizarInfoEstoque();
 }
 
+let vendasFiltradas = [];
+let paginaAtualVendas = 1;
+const itensPorPaginaVendas = 20;
+
 async function carregarVendas() {
-    const vendas = await Storage.getVendas();
-    const tabela = document.getElementById('tabelaVendas');
+    const todasVendas = await Storage.getVendas();
     
-    console.log('Vendas carregadas:', vendas);
-    
-    if (vendas.length > 0) {
-        vendaIdCounter = Math.max(...vendas.map(v => v.id)) + 1;
+    if (todasVendas.length > 0) {
+        vendaIdCounter = Math.max(...todasVendas.map(v => v.id)) + 1;
     }
     
+    // Ordenar por NF DESC, ID DESC (mesma lógica do backend)
+    todasVendas.sort((a, b) => {
+        const nfA = a.nf || '';
+        const nfB = b.nf || '';
+        if (nfA !== nfB) {
+            return nfB.localeCompare(nfA);
+        }
+        return (b.id || 0) - (a.id || 0);
+    });
+    
+    vendasFiltradas = todasVendas;
+    paginaAtualVendas = 1;
+    await renderizarVendas();
+}
+
+async function renderizarVendas() {
+    const tabela = document.getElementById('tabelaVendas');
     tabela.innerHTML = '';
     
-    if (vendas.length === 0) {
-        tabela.innerHTML = '<tr><td colspan="11" class="px-4 py-4 text-center text-gray-500">Nenhuma venda registrada</td></tr>';
+    if (vendasFiltradas.length === 0) {
+        tabela.innerHTML = '<tr><td colspan="10" class="px-4 py-1 text-center text-xs text-gray-500">Nenhuma venda registrada</td></tr>';
+        document.getElementById('paginacaoVendas').innerHTML = '';
+        atualizarBotaoExcluirVendas();
         return;
     }
     
-    const clientes = await Storage.getClientes();
-    const produtos = await Storage.getProdutos();
+    const totalPaginas = Math.ceil(vendasFiltradas.length / itensPorPaginaVendas);
+    const inicio = (paginaAtualVendas - 1) * itensPorPaginaVendas;
+    const fim = inicio + itensPorPaginaVendas;
+    const vendasPagina = vendasFiltradas.slice(inicio, fim);
+    
+    // Carregar clientes e produtos de forma assíncrona
+    const [clientes, produtos] = await Promise.all([
+        Storage.getClientes(),
+        Storage.getProdutos()
+    ]);
     const isViewer = (window.userRole || '').toLowerCase() === 'viewer';
     
-    vendas.forEach(venda => {
+    const selectAll = document.getElementById('vendasSelectAll');
+    if (selectAll) {
+        selectAll.classList.toggle('hidden', isViewer);
+        selectAll.checked = false;
+        selectAll.indeterminate = false;
+    }
+    
+    vendasPagina.forEach((venda, index) => {
         if (!venda.clienteId && venda.cliente_id) venda.clienteId = venda.cliente_id;
         if (!venda.precoVenda && venda.preco_venda) venda.precoVenda = venda.preco_venda;
         if (!venda.totalVenda && venda.total_venda) venda.totalVenda = venda.total_venda;
@@ -1350,21 +1616,153 @@ async function carregarVendas() {
         `;
         
         const row = document.createElement('tr');
+        const rowClass = venda.row_class || (index % 2 === 0 ? 'bg-white' : 'bg-gray-50');
+        row.className = `${rowClass} hover:bg-gray-100`;
+        const checkboxClasse = isViewer ? 'hidden' : '';
+        const checkboxDisabled = isViewer ? 'disabled' : '';
+        const produtoNome = venda.produto || '';
+        const produtoNomeSeguro = produtoNome.replace(/'/g, "&#39;").replace(/"/g, "&quot;");
         row.innerHTML = `
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${venda.id || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${clienteNome}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${venda.nf || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${venda.produto || ''}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${(venda.precoVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${venda.quantidade || 0}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${(venda.totalVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm ${(venda.lucro || 0) >= 0 ? 'lucro-positivo' : 'lucro-negativo'}">${(venda.lucro || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-900">${formatarData(venda.data || '')}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm text-gray-500">${venda.createdBy ? `Lançado por: ${venda.createdBy}` : '—'}</td>
-            <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">${acoes}</td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs text-gray-900">
+                <input type="checkbox" class="venda-checkbox ${checkboxClasse}" value="${venda.id}" ${checkboxDisabled}>
+            </td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs text-gray-900">${clienteNome}</td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs text-gray-900">${venda.nf || ''}</td>
+            <td class="px-4 py-1 text-xs text-gray-900 truncate max-w-[200px]" title="${produtoNomeSeguro}">${produtoNome}</td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs text-gray-900 text-right">${(venda.precoVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs text-gray-900 text-right">${venda.quantidade || 0}</td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs text-gray-900 text-right">${(venda.totalVenda || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs ${(venda.lucro || 0) >= 0 ? 'lucro-positivo' : 'lucro-negativo'} text-right">${(venda.lucro || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs text-gray-900">${formatarData(venda.data || '')}</td>
+            <td class="px-4 py-1 whitespace-nowrap text-xs font-medium">${acoes}</td>
         `;
         tabela.appendChild(row);
     });
+
+    inicializarCheckboxesVendas();
+    renderizarPaginacaoVendas(totalPaginas);
+}
+
+function inicializarCheckboxesVendas() {
+    const selectAll = document.getElementById('vendasSelectAll');
+    const checkboxes = Array.from(document.querySelectorAll('.venda-checkbox'));
+
+    if (selectAll) {
+        selectAll.checked = checkboxes.length > 0 && checkboxes.every(cb => cb.checked);
+    }
+
+    checkboxes.forEach(cb => {
+        cb.addEventListener('change', atualizarBotaoExcluirVendas);
+    });
+
+    atualizarBotaoExcluirVendas();
+}
+
+function atualizarBotaoExcluirVendas() {
+    const btn = document.getElementById('btnExcluirVendasSelecionadas');
+    const selectAll = document.getElementById('vendasSelectAll');
+    const checkboxes = Array.from(document.querySelectorAll('.venda-checkbox'));
+    const anyChecked = checkboxes.some(cb => cb.checked);
+
+    if (btn) {
+        btn.hidden = !anyChecked;
+    }
+    if (selectAll) {
+        selectAll.checked = checkboxes.length > 0 && checkboxes.every(cb => cb.checked);
+        selectAll.indeterminate = !selectAll.checked && anyChecked;
+    }
+}
+
+function renderizarPaginacaoVendas(totalPaginas) {
+    const container = document.getElementById('paginacaoVendas');
+    if (!container) return;
+    
+    if (totalPaginas <= 1) {
+        container.innerHTML = '';
+        return;
+    }
+    
+    const anterior = paginaAtualVendas > 1 ? `
+        <button type="button" onclick="irParaPaginaVendas(${paginaAtualVendas - 1})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+            <i class="fas fa-chevron-left"></i> Anterior
+        </button>
+    ` : `
+        <button type="button" disabled class="px-3 py-1 border border-gray-200 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed">
+            <i class="fas fa-chevron-left"></i> Anterior
+        </button>
+    `;
+    
+    const proximo = paginaAtualVendas < totalPaginas ? `
+        <button type="button" onclick="irParaPaginaVendas(${paginaAtualVendas + 1})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+            Próximo <i class="fas fa-chevron-right"></i>
+        </button>
+    ` : `
+        <button type="button" disabled class="px-3 py-1 border border-gray-200 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed">
+            Próximo <i class="fas fa-chevron-right"></i>
+        </button>
+    `;
+    
+    container.innerHTML = `
+        ${anterior}
+        <span class="px-4 py-1 text-sm font-medium text-gray-700">Página ${paginaAtualVendas} de ${totalPaginas}</span>
+        ${proximo}
+    `;
+}
+
+async function irParaPaginaVendas(pagina) {
+    const totalPaginas = Math.ceil(vendasFiltradas.length / itensPorPaginaVendas);
+    if (pagina < 1 || pagina > totalPaginas) return;
+    paginaAtualVendas = pagina;
+    await renderizarVendas();
+}
+
+async function excluirVendasSelecionadas() {
+    const checkboxes = document.querySelectorAll('.venda-checkbox:checked');
+    const ids = Array.from(checkboxes).map(cb => cb.value);
+    console.log('IDs para excluir:', ids);
+    if (ids.length === 0) return;
+
+    const mensagem = ids.length === 1
+        ? 'Tem certeza que deseja excluir esta venda selecionada?'
+        : `Tem certeza que deseja excluir estas ${ids.length} vendas selecionadas?`;
+    if (!confirm(mensagem)) { return; }
+
+    const btn = document.getElementById('btnExcluirVendasSelecionadas');
+    const textoOriginal = btn ? btn.textContent : '';
+    if (btn) {
+        btn.textContent = 'Excluindo...';
+        btn.disabled = true;
+    }
+
+    try {
+        const response = await fetch('/api/vendas/excluir-massa', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ ids })
+        });
+
+        if (response.status === 401) {
+            window.location.href = '/login';
+            return;
+        }
+
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.error || 'Erro ao excluir vendas');
+        }
+
+        await carregarVendas();
+        if (btn) btn.hidden = true;
+        mostrarNotificacao('Vendas excluídas com sucesso!', 'success');
+    } catch (error) {
+        mostrarNotificacao(error.message || 'Erro ao excluir vendas.', 'error');
+    } finally {
+        if (btn) {
+            btn.textContent = textoOriginal || 'Excluir Selecionadas';
+            btn.disabled = false;
+        }
+    }
 }
 
 /**
@@ -2023,6 +2421,11 @@ async function calcularLucroPorCliente() {
     return dadosPorCliente;
 }
 
+// Variáveis globais para paginação do ranking de clientes
+let todosClientesRanking = [];
+let paginaAtualRanking = 1;
+const itensPorPaginaRanking = 10;
+
 async function atualizarVendasPorCliente() {
     const tabela = document.getElementById('tabelaVendasPorCliente');
     const tabelaTotal = document.getElementById('tabelaVendasPorClienteTotal');
@@ -2031,33 +2434,54 @@ async function atualizarVendasPorCliente() {
     const dadosPorCliente = await calcularLucroPorCliente();
     
     // Filtrar apenas clientes com vendas
-    const clientesComVendas = Object.entries(dadosPorCliente)
+    todosClientesRanking = Object.entries(dadosPorCliente)
         .filter(([_, dados]) => dados.totalVendas > 0)
         .map(([clienteId, dados]) => ({
             id: parseInt(clienteId),
             ...dados
         }));
     
+    // Ordenar por total de vendas (decrescente)
+    todosClientesRanking.sort((a, b) => b.totalVendas - a.totalVendas);
+    
+    // Resetar para primeira página
+    paginaAtualRanking = 1;
+    
+    // Renderizar tabela paginada
+    renderTabelaRanking(paginaAtualRanking);
+}
+
+function renderTabelaRanking(pagina) {
+    const tabela = document.getElementById('tabelaVendasPorCliente');
+    const tabelaTotal = document.getElementById('tabelaVendasPorClienteTotal');
+    
+    if (!tabela || !tabelaTotal) return;
+    
     tabela.innerHTML = '';
     tabelaTotal.innerHTML = '';
     
-    if (clientesComVendas.length === 0) {
+    if (todosClientesRanking.length === 0) {
         tabela.innerHTML = '<tr><td colspan="3" class="px-4 py-4 text-center text-gray-500">Nenhuma venda registrada</td></tr>';
+        document.getElementById('paginacaoRankingClientes').innerHTML = '';
         return;
     }
     
-    // Ordenar por total de vendas (decrescente)
-    clientesComVendas.sort((a, b) => b.totalVendas - a.totalVendas);
+    // Calcular índices da página atual
+    const totalPaginas = Math.ceil(todosClientesRanking.length / itensPorPaginaRanking);
+    const inicio = (pagina - 1) * itensPorPaginaRanking;
+    const fim = inicio + itensPorPaginaRanking;
+    const clientesPagina = todosClientesRanking.slice(inicio, fim);
     
-    // Calcular totais gerais
+    // Calcular totais gerais (de todos os clientes, não apenas da página)
     let totalGeralVendas = 0;
     let totalGeralLucro = 0;
-    
-    // Criar linhas da tabela
-    clientesComVendas.forEach(cliente => {
+    todosClientesRanking.forEach(cliente => {
         totalGeralVendas += cliente.totalVendas;
         totalGeralLucro += cliente.lucroTotal;
-        
+    });
+    
+    // Criar linhas da tabela apenas para a página atual
+    clientesPagina.forEach(cliente => {
         const row = document.createElement('tr');
         row.innerHTML = `
             <td class="px-4 py-3 whitespace-nowrap text-sm font-medium">
@@ -2079,6 +2503,127 @@ async function atualizarVendasPorCliente() {
         <td class="px-4 py-3 whitespace-nowrap text-sm text-right font-bold ${totalGeralLucro >= 0 ? 'text-green-600' : 'text-red-600'}">${totalGeralLucro.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</td>
     `;
     tabelaTotal.appendChild(rowTotal);
+    
+    // Renderizar controles de paginação
+    renderPaginacaoRanking(totalPaginas, pagina);
+}
+
+function renderPaginacaoRanking(totalPaginas, paginaAtual) {
+    const container = document.getElementById('paginacaoRankingClientes');
+    if (!container) return;
+    
+    if (totalPaginas <= 1) {
+        container.innerHTML = '';
+        return;
+    }
+    
+    // Calcular quais páginas mostrar (máximo 7 botões visíveis)
+    let inicioPaginas = Math.max(1, paginaAtual - 3);
+    let fimPaginas = Math.min(totalPaginas, paginaAtual + 3);
+    
+    // Ajustar se estiver no início ou fim
+    if (fimPaginas - inicioPaginas < 6) {
+        if (inicioPaginas === 1) {
+            fimPaginas = Math.min(totalPaginas, inicioPaginas + 6);
+        } else if (fimPaginas === totalPaginas) {
+            inicioPaginas = Math.max(1, fimPaginas - 6);
+        }
+    }
+    
+    let html = '';
+    
+    // Botão "Anterior"
+    if (paginaAtual > 1) {
+        html += `
+            <button type="button" onclick="irParaPaginaRanking(${paginaAtual - 1})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+                <i class="fas fa-chevron-left"></i>
+            </button>
+        `;
+    } else {
+        html += `
+            <button type="button" disabled class="px-3 py-1 border border-gray-200 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed">
+                <i class="fas fa-chevron-left"></i>
+            </button>
+        `;
+    }
+    
+    // Botão "1" se não estiver visível
+    if (inicioPaginas > 1) {
+        html += `
+            <button type="button" onclick="irParaPaginaRanking(1)" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+                1
+            </button>
+        `;
+        if (inicioPaginas > 2) {
+            html += `<span class="px-2 text-gray-500">...</span>`;
+        }
+    }
+    
+    // Botões numéricos das páginas
+    for (let i = inicioPaginas; i <= fimPaginas; i++) {
+        if (i === paginaAtual) {
+            // Página atual: destaque verde escuro
+            html += `
+                <button type="button" disabled class="px-3 py-1 border border-green-700 rounded-md bg-green-700 text-white font-semibold cursor-default">
+                    ${i}
+                </button>
+            `;
+        } else {
+            html += `
+                <button type="button" onclick="irParaPaginaRanking(${i})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+                    ${i}
+                </button>
+            `;
+        }
+    }
+    
+    // Botão última página se não estiver visível
+    if (fimPaginas < totalPaginas) {
+        if (fimPaginas < totalPaginas - 1) {
+            html += `<span class="px-2 text-gray-500">...</span>`;
+        }
+        html += `
+            <button type="button" onclick="irParaPaginaRanking(${totalPaginas})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+                ${totalPaginas}
+            </button>
+        `;
+    }
+    
+    // Botão "Próximo"
+    if (paginaAtual < totalPaginas) {
+        html += `
+            <button type="button" onclick="irParaPaginaRanking(${paginaAtual + 1})" class="px-3 py-1 border border-gray-300 rounded-md bg-white text-gray-700 hover:bg-gray-100 transition-all duration-300">
+                <i class="fas fa-chevron-right"></i>
+            </button>
+        `;
+    } else {
+        html += `
+            <button type="button" disabled class="px-3 py-1 border border-gray-200 rounded-md bg-gray-100 text-gray-400 cursor-not-allowed">
+                <i class="fas fa-chevron-right"></i>
+            </button>
+        `;
+    }
+    
+    // Informação de página atual
+    html += `
+        <span class="px-3 py-1 text-sm text-gray-600">
+            Página ${paginaAtual} de ${totalPaginas} (${todosClientesRanking.length} cliente${todosClientesRanking.length !== 1 ? 's' : ''})
+        </span>
+    `;
+    
+    container.innerHTML = html;
+}
+
+function irParaPaginaRanking(pagina) {
+    const totalPaginas = Math.ceil(todosClientesRanking.length / itensPorPaginaRanking);
+    if (pagina < 1 || pagina > totalPaginas) return;
+    paginaAtualRanking = pagina;
+    renderTabelaRanking(pagina);
+    // Scroll suave até a tabela
+    const tabela = document.getElementById('tabelaVendasPorCliente');
+    if (tabela) {
+        tabela.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
 }
 
 async function atualizarVolumePorProduto() {
@@ -2471,12 +3016,12 @@ function handleImportFile(event) {
     if (!file) return;
     
     if (confirm('Isso irá substituir todos os dados atuais pelos dados do arquivo importado. Deseja continuar?')) {
-        Storage.importData(file).then(() => {
+        Storage.importData(file).then(async () => {
             // Recarregar todas as seções
-            carregarClientes();
-            carregarProdutos();
-            carregarVendas();
-            atualizarDashboard();
+            await carregarClientes();
+            await carregarProdutos();
+            await carregarVendas();
+            await atualizarDashboard();
             mostrarNotificacao('Dados importados com sucesso! A página será recarregada.', 'success');
             setTimeout(() => location.reload(), 2000);
         }).catch(() => {
@@ -2977,6 +3522,38 @@ document.addEventListener('DOMContentLoaded', async () => {
             carregarClientes(e.target.value);
         });
     }
+
+    const selectAllVendas = document.getElementById('vendasSelectAll');
+    if (selectAllVendas) {
+        selectAllVendas.addEventListener('change', (e) => {
+            const marcado = e.target.checked;
+            document.querySelectorAll('.venda-checkbox').forEach(cb => {
+                cb.checked = marcado;
+            });
+            atualizarBotaoExcluirVendas();
+        });
+    }
+
+    const btnExcluirVendasSelecionadas = document.getElementById('btnExcluirVendasSelecionadas');
+    if (btnExcluirVendasSelecionadas) {
+        btnExcluirVendasSelecionadas.addEventListener('click', excluirVendasSelecionadas);
+    }
+
+    const selectAllProdutos = document.getElementById('produtosSelectAll');
+    if (selectAllProdutos) {
+        selectAllProdutos.addEventListener('change', (e) => {
+            const marcado = e.target.checked;
+            document.querySelectorAll('.produto-checkbox').forEach(cb => {
+                cb.checked = marcado;
+            });
+            atualizarBotaoExcluirProdutos();
+        });
+    }
+
+    const btnExcluirProdutosSelecionados = document.getElementById('btnExcluirProdutosSelecionados');
+    if (btnExcluirProdutosSelecionados) {
+        btnExcluirProdutosSelecionados.addEventListener('click', excluirProdutosSelecionados);
+    }
     
     if (formProduto) {
         formProduto.addEventListener('submit', (e) => {
@@ -3087,6 +3664,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Carregar dados iniciais
     await carregarClientes();
     setupImportarArquivo();
+    setupImportarProdutos();
+    setupImportarVendas();
     
     console.log('✅ Sistema inicializado com sucesso!');
 });

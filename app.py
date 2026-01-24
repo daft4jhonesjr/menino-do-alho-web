@@ -11,12 +11,16 @@ from flask_login import LoginManager, UserMixin, login_user, logout_user, login_
 from flask_caching import Cache
 from werkzeug.security import generate_password_hash, check_password_hash
 from functools import wraps
+from dotenv import load_dotenv
 import sqlite3
 import os
 import io
 from datetime import datetime, timedelta
 import json
 import re
+
+# Carregar variáveis de ambiente do arquivo .env
+load_dotenv()
 
 app = Flask(__name__, static_folder='.', static_url_path='', template_folder='templates')
 CORS(app)  # Permitir requisições do frontend
@@ -910,6 +914,183 @@ def delete_produto(produto_id):
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+@app.route('/api/produtos/excluir-massa', methods=['POST'])
+@login_required
+@require_can_edit
+def excluir_produtos_massa():
+    """Excluir produtos em massa a partir de uma lista de IDs."""
+    try:
+        data = request.json or {}
+        ids = data.get('ids') or []
+        ids = [int(i) for i in ids if str(i).isdigit()]
+        if not ids:
+            return jsonify({'error': 'Nenhum ID válido fornecido.'}), 400
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        try:
+            if IS_POSTGRES:
+                cursor.execute('DELETE FROM produtos WHERE id = ANY(%s)', (ids,))
+            else:
+                placeholders = ','.join(['?'] * len(ids))
+                cursor.execute(f'DELETE FROM produtos WHERE id IN ({placeholders})', ids)
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            msg = str(e).lower()
+            if 'foreign key' in msg or 'violates foreign key constraint' in msg or 'constraint failed' in msg:
+                return jsonify({'error': 'Não é possível excluir produtos que já possuem vendas. Exclua as vendas primeiro.'}), 400
+            raise
+        finally:
+            conn.close()
+
+        cache.clear()
+        return jsonify({'deleted': len(ids)}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/produtos/importar', methods=['POST'])
+@login_required
+@require_can_edit
+def importar_produtos():
+    """Importar lista de produtos via upload de arquivo CSV. Apenas admin/editor."""
+    import pandas as pd
+
+    try:
+        f = request.files.get('file') or request.files.get('arquivo')
+        if not f or f.filename == '':
+            return jsonify({'error': 'Nenhum arquivo enviado. Selecione um CSV.'}), 400
+        
+        buf = io.BytesIO(f.read())
+        fn = (f.filename or '').lower()
+        
+        if not fn.endswith('.csv'):
+            return jsonify({'error': 'Formato não suportado. Use .csv.'}), 400
+        
+        # Ler CSV com encoding UTF-8
+        df = pd.read_csv(buf, sep=None, engine='python', encoding='utf-8', on_bad_lines='skip')
+        
+        df = df.astype(str).replace('nan', '')
+        if len(df) == 0:
+            return jsonify({'error': 'Arquivo sem linhas de dados.'}), 400
+        
+        # Mapear colunas (case-insensitive, com aliases)
+        cols = [str(c).strip().lower() for c in df.columns]
+        col_map = {}
+        for want, aliases in [
+            ('data_chegada', ['data_chegada', 'data chegada', 'data', 'data de chegada']),
+            ('tipo', ['tipo']),
+            ('nacionalidade', ['nacionalidade']),
+            ('marca', ['marca']),
+            ('tamanho', ['tamanho']),
+            ('preco_custo', ['preco_custo', 'preço de custo', 'preco', 'preço']),
+            ('quantidade', ['quantidade', 'qtd']),
+            ('fornecedor', ['fornecedor']),
+        ]:
+            for a in aliases:
+                if a in cols:
+                    col_map[want] = df.columns[cols.index(a)]
+                    break
+        
+        # Fallback: usar primeiras 8 colunas na ordem esperada
+        if len(col_map) < 8 and len(df.columns) >= 8:
+            col_map = {
+                'data_chegada': df.columns[0],
+                'tipo': df.columns[1],
+                'nacionalidade': df.columns[2],
+                'marca': df.columns[3],
+                'tamanho': df.columns[4],
+                'preco_custo': df.columns[5],
+                'quantidade': df.columns[6],
+                'fornecedor': df.columns[7]
+            }
+        
+        if len(col_map) < 8:
+            return jsonify({'error': 'Arquivo deve ter colunas: data_chegada, tipo, nacionalidade, marca, tamanho, preco_custo, quantidade, fornecedor.'}), 400
+        
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        criados = 0
+        erros = []
+        
+        for idx, row in df.iterrows():
+            try:
+                # Ler valores
+                data_chegada_str = str(row[col_map['data_chegada']]).strip()
+                tipo = str(row[col_map['tipo']]).strip().upper()
+                nacionalidade = str(row[col_map['nacionalidade']]).strip().upper()
+                marca = str(row[col_map['marca']]).strip().upper()
+                tamanho = str(row[col_map['tamanho']]).strip()
+                preco_custo_str = str(row[col_map['preco_custo']]).strip()
+                quantidade_str = str(row[col_map['quantidade']]).strip()
+                fornecedor = str(row[col_map['fornecedor']]).strip()
+                
+                # Validar campos obrigatórios
+                if not data_chegada_str or not tipo or not nacionalidade or not marca or not tamanho:
+                    erros.append(f'Linha {idx + 2}: Campos obrigatórios vazios')
+                    continue
+                
+                # Converter data (DD/MM/YYYY ou YYYY-MM-DD)
+                try:
+                    data_chegada_iso = _parse_data_chegada(data_chegada_str)
+                except Exception as e:
+                    erros.append(f'Linha {idx + 2}: Data inválida ({data_chegada_str}): {str(e)}')
+                    continue
+                
+                # Converter preço de custo (tratar string como '143.00')
+                try:
+                    preco_custo = float(preco_custo_str.replace(',', '.').replace(' ', ''))
+                except:
+                    erros.append(f'Linha {idx + 2}: Preço de custo inválido ({preco_custo_str})')
+                    continue
+                
+                # Converter quantidade
+                try:
+                    quantidade = int(float(quantidade_str.replace(',', '.').replace(' ', '')))
+                except:
+                    erros.append(f'Linha {idx + 2}: Quantidade inválida ({quantidade_str})')
+                    continue
+                
+                # Calcular total
+                total = preco_custo * quantidade
+                
+                # Gerar nome automaticamente: tipo + nacionalidade + marca + tamanho (se não for CAFE) + (data_chegada)
+                data_formatada = datetime.strptime(data_chegada_iso, '%Y-%m-%d').strftime('%d/%m/%Y')
+                partes_nome = [tipo, nacionalidade, marca]
+                if tipo != 'CAFE' and tamanho:
+                    partes_nome.append(tamanho)
+                nome_base = ' '.join(partes_nome)
+                nome = f"{nome_base} ({data_formatada})"
+                
+                # Inserir no banco
+                produto_id = db_insert_returning_id(
+                    conn,
+                    '''INSERT INTO produtos (tipo, nacionalidade, marca, tamanho, nome,
+                                        preco_custo, quantidade, total, data_chegada,
+                                        caminhoneiro, fornecedor)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (tipo, nacionalidade, marca, tamanho, nome, preco_custo, quantidade, total,
+                     data_chegada_iso, '', fornecedor)
+                )
+                criados += 1
+                
+            except Exception as e:
+                erros.append(f'Linha {idx + 2}: {str(e)}')
+                continue
+        
+        conn.commit()
+        conn.close()
+        cache.clear()
+        
+        return jsonify({
+            'criados': criados,
+            'total': len(df),
+            'erros': erros
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
 # ============================================
 # ROTAS DE VENDAS
 # ============================================
@@ -1097,6 +1278,243 @@ def delete_venda(venda_id):
         conn.close()
         cache.clear()
         return jsonify({'message': 'Venda excluída com sucesso'}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/vendas/excluir-massa', methods=['POST'])
+@login_required
+@require_can_edit
+def excluir_vendas_massa():
+    """Excluir vendas em massa a partir de uma lista de IDs."""
+    try:
+        data = request.json or {}
+        ids = data.get('ids') or []
+        ids = [int(i) for i in ids if str(i).isdigit()]
+        if not ids:
+            return jsonify({'error': 'Nenhum ID válido fornecido.'}), 400
+
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        try:
+            if IS_POSTGRES:
+                cursor.execute('DELETE FROM vendas WHERE id = ANY(%s)', (ids,))
+            else:
+                placeholders = ','.join(['?'] * len(ids))
+                cursor.execute(f'DELETE FROM vendas WHERE id IN ({placeholders})', ids)
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+        cache.clear()
+        return jsonify({'deleted': len(ids)}), 200
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/vendas/importar', methods=['POST'])
+@login_required
+@require_can_edit
+def importar_vendas():
+    """Importar lista de vendas via upload de arquivo CSV. Apenas admin/editor."""
+    import pandas as pd
+
+    try:
+        f = request.files.get('file') or request.files.get('arquivo')
+        if not f or f.filename == '':
+            return jsonify({'error': 'Nenhum arquivo enviado. Selecione um CSV.'}), 400
+        
+        buf = io.BytesIO(f.read())
+        fn = (f.filename or '').lower()
+        
+        if not fn.endswith('.csv'):
+            return jsonify({'error': 'Formato não suportado. Use .csv.'}), 400
+        
+        # Ler CSV com encoding UTF-8
+        df = pd.read_csv(buf, sep=None, engine='python', encoding='utf-8', on_bad_lines='skip')
+        
+        df = df.astype(str).replace('nan', '')
+        if len(df) == 0:
+            return jsonify({'error': 'Arquivo sem linhas de dados.'}), 400
+        
+        # Mapear colunas (case-insensitive, com aliases)
+        cols = [str(c).strip().lower() for c in df.columns]
+        col_map = {}
+        for want, aliases in [
+            ('cliente', ['cliente', 'nome_cliente', 'nome do cliente']),
+            ('nf', ['nf', 'nota fiscal', 'nota_fiscal', 'numero_nf']),
+            ('produto', ['produto', 'nome_produto', 'nome do produto']),
+            ('preco_venda', ['preco_venda', 'preço de venda', 'preco', 'preço', 'valor_venda']),
+            ('quantidade', ['quantidade', 'qtd']),
+            ('total', ['total', 'total_venda', 'valor_total']),
+            ('lucro', ['lucro', 'lucro_venda']),
+            ('data_venda', ['data_venda', 'data', 'data de venda', 'data_venda']),
+            ('empresa_faturadora', ['empresa_faturadora', 'empresa', 'faturadora']),
+            ('forma_pagamento', ['forma_pagamento', 'forma de pagamento', 'pagamento']),
+        ]:
+            for a in aliases:
+                if a in cols:
+                    col_map[want] = df.columns[cols.index(a)]
+                    break
+        
+        # Fallback: usar primeiras 10 colunas na ordem esperada
+        if len(col_map) < 9 and len(df.columns) >= 9:
+            col_map = {
+                'cliente': df.columns[0],
+                'nf': df.columns[1],
+                'produto': df.columns[2],
+                'preco_venda': df.columns[3],
+                'quantidade': df.columns[4],
+                'total': df.columns[5],
+                'lucro': df.columns[6],
+                'data_venda': df.columns[7],
+                'empresa_faturadora': df.columns[8],
+            }
+            if len(df.columns) >= 10:
+                col_map['forma_pagamento'] = df.columns[9]
+        
+        if len(col_map) < 9:
+            return jsonify({'error': 'Arquivo deve ter colunas: cliente, nf, produto, preco_venda, quantidade, total, lucro, data_venda, empresa_faturadora.'}), 400
+        
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        criados = 0
+        erros = []
+        avisos = []
+        
+        # Buscar ou criar cliente "DESCONHECIDO"
+        cursor.execute(_adapt_sql('SELECT id FROM clientes WHERE LOWER(nome) = LOWER(?)'), ('DESCONHECIDO',))
+        desconhecido_row = cursor.fetchone()
+        if desconhecido_row:
+            cliente_desconhecido_id = desconhecido_row['id']
+        else:
+            # Criar cliente DESCONHECIDO
+            cliente_desconhecido_id = db_insert_returning_id(
+                conn,
+                '''INSERT INTO clientes (nome, cnpj, cidade, created_by)
+                   VALUES (?, ?, ?, ?)''',
+                ('DESCONHECIDO', '', '', current_user.username if current_user.is_authenticated else None)
+            )
+        
+        for idx, row in df.iterrows():
+            try:
+                # Ler valores
+                cliente_nome = str(row[col_map['cliente']]).strip()
+                nf = str(row[col_map['nf']]).strip()
+                produto_nome = str(row[col_map['produto']]).strip()
+                preco_venda_str = str(row[col_map['preco_venda']]).strip()
+                quantidade_str = str(row[col_map['quantidade']]).strip()
+                total_str = str(row[col_map['total']]).strip()
+                lucro_str = str(row[col_map['lucro']]).strip()
+                data_venda_str = str(row[col_map['data_venda']]).strip()
+                empresa_faturadora = str(row[col_map['empresa_faturadora']]).strip()
+                forma_pagamento = str(row.get(col_map.get('forma_pagamento', ''), '')).strip() if col_map.get('forma_pagamento') else ''
+                
+                # Validar campos obrigatórios
+                if not cliente_nome or not nf or not produto_nome or not data_venda_str:
+                    erros.append(f'Linha {idx + 2}: Campos obrigatórios vazios')
+                    continue
+                
+                # Buscar cliente por nome (case insensitive)
+                cursor.execute(_adapt_sql('SELECT id FROM clientes WHERE LOWER(nome) = LOWER(?)'), (cliente_nome,))
+                cliente_row = cursor.fetchone()
+                if cliente_row:
+                    cliente_id = cliente_row['id']
+                else:
+                    # Cliente não encontrado, usar DESCONHECIDO
+                    cliente_id = cliente_desconhecido_id
+                    avisos.append(f'Linha {idx + 2}: Cliente "{cliente_nome}" não encontrado, usando "DESCONHECIDO"')
+                
+                # Buscar produto por nome exato
+                cursor.execute(_adapt_sql('SELECT id, preco_custo FROM produtos WHERE nome = ?'), (produto_nome,))
+                produto_row = cursor.fetchone()
+                if not produto_row:
+                    erros.append(f'Linha {idx + 2}: Produto "{produto_nome}" não encontrado')
+                    continue
+                
+                preco_custo = produto_row.get('preco_custo') or 0
+                
+                # Converter valores numéricos
+                try:
+                    preco_venda = float(preco_venda_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', ''))
+                except:
+                    erros.append(f'Linha {idx + 2}: Preço de venda inválido ({preco_venda_str})')
+                    continue
+                
+                try:
+                    quantidade = int(float(quantidade_str.replace(',', '.').replace(' ', '')))
+                except:
+                    erros.append(f'Linha {idx + 2}: Quantidade inválida ({quantidade_str})')
+                    continue
+                
+                try:
+                    total_venda = float(total_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', ''))
+                except:
+                    # Se não conseguir converter, calcular do preço_venda * quantidade
+                    total_venda = preco_venda * quantidade
+                
+                try:
+                    lucro = float(lucro_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', ''))
+                except:
+                    # Se não conseguir converter, calcular do total_venda - (preco_custo * quantidade)
+                    lucro = total_venda - (preco_custo * quantidade)
+                
+                # Converter data (DD/MM/YYYY ou YYYY-MM-DD)
+                try:
+                    data_venda_iso = _parse_data_chegada(data_venda_str)
+                except Exception as e:
+                    erros.append(f'Linha {idx + 2}: Data inválida ({data_venda_str}): {str(e)}')
+                    continue
+                
+                # Verificar estoque antes de inserir
+                cursor.execute(_adapt_sql('''
+                    SELECT COALESCE(SUM(quantidade), 0) as total_entrado
+                    FROM produtos
+                    WHERE nome = ?
+                '''), (produto_nome,))
+                total_entrado = cursor.fetchone()['total_entrado'] or 0
+                
+                cursor.execute(_adapt_sql('''
+                    SELECT COALESCE(SUM(quantidade), 0) as total_vendido
+                    FROM vendas
+                    WHERE produto = ?
+                '''), (produto_nome,))
+                total_vendido = cursor.fetchone()['total_vendido'] or 0
+                
+                estoque_disponivel = total_entrado - total_vendido
+                estoque_apos = estoque_disponivel - quantidade
+                
+                if estoque_apos < 0:
+                    avisos.append(f'Linha {idx + 2}: Estoque ficará negativo ({estoque_apos}) para produto "{produto_nome}"')
+                
+                # Inserir venda
+                created_by = current_user.username if current_user.is_authenticated else None
+                venda_id = db_insert_returning_id(
+                    conn,
+                    '''INSERT INTO vendas (cliente_id, nf, produto, preco_venda, quantidade,
+                                      total_venda, lucro, data, empresa_faturadora, preco_custo, created_by)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (cliente_id, nf, produto_nome, preco_venda, quantidade, total_venda, lucro,
+                     data_venda_iso, empresa_faturadora, preco_custo, created_by)
+                )
+                criados += 1
+                
+            except Exception as e:
+                erros.append(f'Linha {idx + 2}: {str(e)}')
+                continue
+        
+        conn.commit()
+        conn.close()
+        cache.clear()
+        
+        return jsonify({
+            'criados': criados,
+            'total': len(df),
+            'erros': erros,
+            'avisos': avisos
+        }), 200
+        
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -1415,8 +1833,11 @@ if __name__ == '__main__':
     
     # Usar porta do ambiente ou padrão 5001
     port = int(os.environ.get('PORT', 5001))
-    debug_mode = os.environ.get('FLASK_ENV') == 'development'
+    # FLASK_DEBUG=1 ou FLASK_ENV=development ativa debug
+    debug_mode = os.environ.get('FLASK_DEBUG') == '1' or os.environ.get('FLASK_ENV') == 'development'
     
     print(f"📡 Servidor rodando em http://localhost:{port}")
     print(f"📊 API disponível em http://localhost:{port}/api")
+    if debug_mode:
+        print("🔧 Modo DEBUG ativado")
     app.run(debug=debug_mode, host='0.0.0.0', port=port)

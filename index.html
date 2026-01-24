@@ -515,9 +515,17 @@
         <!-- Seção Produtos -->
         <section id="produtos" class="section-content hidden">
             <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-                <h2 class="text-2xl font-bold mb-6" style="color: #2d5a27;">
-                    <i class="fas fa-box mr-2"></i>Entrada de Produtos
-                </h2>
+                <div class="flex justify-between items-center mb-6 flex-wrap gap-4">
+                    <h2 class="text-2xl font-bold" style="color: #2d5a27;">
+                        <i class="fas fa-box mr-2"></i>Entrada de Produtos
+                    </h2>
+                    <form id="formImportarProdutos" enctype="multipart/form-data" class="flex items-center gap-2 flex-wrap" data-viewer-hide>
+                        <input type="file" id="inputImportarProdutos" name="file" accept=".csv" class="block w-full max-w-xs text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:bg-green-50 file:text-green-700 hover:file:bg-green-100 file:font-medium file:cursor-pointer cursor-pointer">
+                        <button type="submit" class="btn-icon px-4 py-2 bg-blue-600 text-white rounded-md font-medium hover:bg-blue-700 transition-all duration-300 whitespace-nowrap">
+                            <i class="fas fa-file-import"></i> Importar Lista
+                        </button>
+                    </form>
+                </div>
                 
                 <!-- Formulário de Produto -->
                 <form id="formProduto" class="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -611,26 +619,39 @@
                     </div>
                 </form>
 
+                <!-- Botão Excluir Selecionados -->
+                <div class="mb-4 flex justify-end">
+                    <button id="btnExcluirProdutosSelecionados" hidden class="btn-icon px-4 py-2 bg-red-600 text-white rounded-md font-medium hover:bg-red-700 transition-all duration-300 whitespace-nowrap" data-viewer-hide>
+                        <i class="fas fa-trash"></i> Excluir Selecionados
+                    </button>
+                </div>
+
                 <!-- Tabela de Produtos -->
-                <div class="overflow-x-auto">
-                    <table class="tabela-moderna min-w-full">
+                <div class="tabela-scroll-wrapper w-full max-w-full rounded-lg border border-gray-200">
+                    <table class="tabela-moderna tabela-responsiva w-full max-w-full">
                         <thead class="bg-gray-50">
                             <tr>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Preço Custo</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fornecedor</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estoque Disponível</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <input type="checkbox" id="produtosSelectAll" class="produto-select-all">
+                                </th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Preço Custo</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fornecedor</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estoque Disponível</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
                             </tr>
                         </thead>
                         <tbody id="tabelaProdutos" class="bg-white divide-y divide-gray-200">
                         </tbody>
                     </table>
+                </div>
+                <!-- Controles de Paginação -->
+                <div id="paginacaoProdutos" class="mt-4 flex items-center justify-center gap-2 flex-wrap">
                 </div>
             </div>
         </section>
@@ -638,9 +659,18 @@
         <!-- Seção Vendas -->
         <section id="vendas" class="section-content hidden">
             <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100">
-                <h2 class="text-2xl font-bold mb-6" style="color: #2d5a27;">
-                    <i class="fas fa-shopping-cart mr-2"></i>Vendas
-                </h2>
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold" style="color: #2d5a27;">
+                        <i class="fas fa-shopping-cart mr-2"></i>Vendas
+                    </h2>
+                    <!-- Formulário de Importação de Vendas -->
+                    <form id="formImportarVendas" enctype="multipart/form-data" class="flex items-center gap-2">
+                        <input type="file" id="inputImportarVendas" name="file" accept=".csv" class="hidden">
+                        <label for="inputImportarVendas" class="btn-icon px-4 py-2 bg-green-700 text-white rounded-md font-medium hover:bg-green-800 transition-all duration-300 cursor-pointer whitespace-nowrap" data-viewer-hide>
+                            <i class="fas fa-file-import"></i> Importar Vendas
+                        </label>
+                    </form>
+                </div>
                 
                 <!-- Formulário de Venda -->
                 <form id="formVenda" class="mb-6 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -765,27 +795,38 @@
                     </div>
                 </div>
 
+                <!-- Botão Excluir Selecionados -->
+                <div class="mb-4 flex justify-end">
+                    <button id="btnExcluirVendasSelecionadas" hidden class="btn-icon px-4 py-2 bg-red-600 text-white rounded-md font-medium hover:bg-red-700 transition-all duration-300 whitespace-nowrap" data-viewer-hide>
+                        <i class="fas fa-trash"></i> Excluir Selecionadas
+                    </button>
+                </div>
+
                 <!-- Tabela de Vendas -->
-                <div class="tabela-scroll-wrapper rounded-lg border border-gray-200">
-                    <table class="tabela-moderna tabela-responsiva">
+                <div class="tabela-scroll-wrapper w-full max-w-full rounded-lg border border-gray-200">
+                    <table class="tabela-moderna tabela-responsiva w-full max-w-full">
                         <thead class="bg-gray-50">
                             <tr>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">ID</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cliente</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">NF</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Preço Venda</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Lançado por</th>
-                                <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                                <th class="px-4 py-1 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                    <input type="checkbox" id="vendasSelectAll" class="venda-select-all">
+                                </th>
+                                <th class="px-4 py-1 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cliente</th>
+                                <th class="px-4 py-1 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">NF</th>
+                                <th class="px-4 py-1 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produto</th>
+                                <th class="px-4 py-1 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Preço Venda</th>
+                                <th class="px-4 py-1 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Quantidade</th>
+                                <th class="px-4 py-1 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Total</th>
+                                <th class="px-4 py-1 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Lucro</th>
+                                <th class="px-4 py-1 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data</th>
+                                <th class="px-4 py-1 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
                             </tr>
                         </thead>
                         <tbody id="tabelaVendas" class="bg-white divide-y divide-gray-200">
                         </tbody>
                     </table>
+                </div>
+                <!-- Controles de Paginação -->
+                <div id="paginacaoVendas" class="mt-4 flex items-center justify-center gap-2 flex-wrap">
                 </div>
             </div>
         </section>
@@ -869,6 +910,9 @@
                             <tfoot id="tabelaVendasPorClienteTotal" class="bg-gray-100 font-semibold">
                             </tfoot>
                         </table>
+                    </div>
+                    <!-- Controles de Paginação -->
+                    <div id="paginacaoRankingClientes" class="mt-4 flex items-center justify-center gap-2 flex-wrap">
                     </div>
                 </div>
 
