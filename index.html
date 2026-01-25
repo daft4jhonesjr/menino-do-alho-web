@@ -1182,6 +1182,58 @@
         </div>
     </div>
 
+    <!-- Modal de Preview de Importação de Vendas -->
+    <div id="modalPreviewImportacaoVendas" class="fixed inset-0 bg-black bg-opacity-50 z-50 hidden flex items-center justify-center">
+        <div class="bg-white rounded-lg shadow-xl p-6 max-w-6xl w-full mx-4 max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center mb-4">
+                <div>
+                    <h3 class="text-2xl font-bold" style="color: #2d5a27;">
+                        <i class="fas fa-file-csv mr-2"></i>Pré-visualização de Importação
+                    </h3>
+                    <p class="text-sm text-gray-600 mt-1" id="previewInfoArquivo">Arquivo: <span id="previewNomeArquivo"></span></p>
+                    <p class="text-sm text-gray-600" id="previewTotalLinhas">Total de linhas: <span id="previewTotalLinhasNum"></span></p>
+                </div>
+                <button onclick="fecharModalPreviewVendas()" class="text-gray-400 hover:text-gray-600 text-2xl transition-all duration-300 hover:scale-110">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            
+            <div class="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                <p class="text-sm text-blue-800">
+                    <i class="fas fa-info-circle mr-2"></i>
+                    <strong>Primeiras 5 linhas do arquivo:</strong> Revise os dados antes de confirmar a importação.
+                </p>
+            </div>
+            
+            <div class="overflow-x-auto mb-4">
+                <table class="min-w-full text-xs border-collapse border border-gray-300">
+                    <thead id="previewHeaderVendas" class="bg-gray-100">
+                        <!-- Cabeçalhos serão preenchidos via JavaScript -->
+                    </thead>
+                    <tbody id="previewBodyVendas" class="bg-white">
+                        <!-- Dados serão preenchidos via JavaScript -->
+                    </tbody>
+                </table>
+            </div>
+            
+            <div id="previewProgressoVendas" class="hidden mb-4">
+                <div class="w-full bg-gray-200 rounded-full h-4 mb-2">
+                    <div id="previewBarraProgresso" class="bg-green-600 h-4 rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+                <p id="previewTextoProgresso" class="text-sm text-gray-600 text-center">⏳ Importando... (0%)</p>
+            </div>
+            
+            <div class="flex gap-3 justify-end">
+                <button onclick="fecharModalPreviewVendas()" class="btn-icon px-4 py-2 bg-gray-300 text-gray-700 rounded-md font-medium hover:bg-gray-400 transition-all duration-300">
+                    <i class="fas fa-times"></i> Cancelar
+                </button>
+                <button id="btnConfirmarImportacaoVendas" onclick="confirmarImportacaoVendas()" class="btn-icon px-4 py-2 bg-green-700 text-white rounded-md font-medium hover:bg-green-800 transition-all duration-300">
+                    <i class="fas fa-check"></i> Confirmar e Enviar para o Servidor
+                </button>
+            </div>
+        </div>
+    </div>
+
     <script src="api.js"></script>
     <script src="app.js"></script>
 </body>

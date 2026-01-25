@@ -16,6 +16,7 @@ import sqlite3
 import os
 import io
 import base64
+import csv
 from datetime import datetime, timedelta
 import json
 import re
@@ -1319,190 +1320,187 @@ def excluir_vendas_massa():
 @require_can_edit
 def importar_vendas():
     """Importar lista de vendas via upload de arquivo CSV. Apenas admin/editor."""
-    import pandas as pd
-
     try:
         f = request.files.get('file') or request.files.get('arquivo')
         if not f or f.filename == '':
             return jsonify({'error': 'Nenhum arquivo enviado. Selecione um CSV.'}), 400
         
-        buf = io.BytesIO(f.read())
         fn = (f.filename or '').lower()
-        
         if not fn.endswith('.csv'):
             return jsonify({'error': 'Formato não suportado. Use .csv.'}), 400
         
-        # Ler CSV com encoding UTF-8
-        df = pd.read_csv(buf, sep=None, engine='python', encoding='utf-8', on_bad_lines='skip')
+        # Ler CSV usando csv.DictReader
+        # Detectar separador (vírgula ou ponto e vírgula)
+        file_content = f.read().decode('utf-8-sig')  # utf-8-sig remove BOM se presente
+        first_line = file_content.split('\n')[0] if file_content else ''
+        delimiter = ';' if ';' in first_line else ','
         
-        df = df.astype(str).replace('nan', '')
-        if len(df) == 0:
-            return jsonify({'error': 'Arquivo sem linhas de dados.'}), 400
+        # Ler CSV
+        reader = csv.DictReader(io.StringIO(file_content), delimiter=delimiter)
         
-        # Mapear colunas (case-insensitive, com aliases)
-        cols = [str(c).strip().lower() for c in df.columns]
+        # Normalizar nomes das colunas (case-insensitive, remover espaços)
+        fieldnames_normalized = {}
+        for field in reader.fieldnames or []:
+            field_clean = field.strip().upper().replace(' ', '_').replace('Ç', 'C').replace('Ã', 'A')
+            fieldnames_normalized[field_clean] = field
+        
+        # Mapear colunas esperadas para nomes normalizados
         col_map = {}
-        for want, aliases in [
-            ('cliente', ['cliente', 'nome_cliente', 'nome do cliente']),
-            ('nf', ['nf', 'nota fiscal', 'nota_fiscal', 'numero_nf']),
-            ('produto', ['produto', 'nome_produto', 'nome do produto']),
-            ('preco_venda', ['preco_venda', 'preço de venda', 'preco', 'preço', 'valor_venda']),
-            ('quantidade', ['quantidade', 'qtd']),
-            ('total', ['total', 'total_venda', 'valor_total']),
-            ('lucro', ['lucro', 'lucro_venda']),
-            ('data_venda', ['data_venda', 'data', 'data de venda', 'data_venda']),
-            ('empresa_faturadora', ['empresa_faturadora', 'empresa', 'faturadora']),
-            ('forma_pagamento', ['forma_pagamento', 'forma de pagamento', 'pagamento']),
-        ]:
-            for a in aliases:
-                if a in cols:
-                    col_map[want] = df.columns[cols.index(a)]
+        mapeamento = {
+            'CLIENTE': ['CLIENTE', 'NOME_CLIENTE', 'NOME_DO_CLIENTE'],
+            'NF': ['NF', 'NOTA_FISCAL', 'NOTA_FISCAL', 'NUMERO_NF'],
+            'PRODUTO': ['PRODUTO', 'NOME_PRODUTO', 'NOME_DO_PRODUTO'],
+            'PRECO_VENDA': ['PRECO_VENDA', 'PRECO_DE_VENDA', 'PRECO', 'VALOR_VENDA'],
+            'QUANTIDADE': ['QUANTIDADE', 'QTD'],
+            'TOTAL_VENDAS': ['TOTAL_VENDAS', 'TOTAL', 'TOTAL_VENDA', 'VALOR_TOTAL'],
+            'LUCRO': ['LUCRO', 'LUCRO_VENDA', 'LUCRO_P_CAIXA'],
+            'DATA': ['DATA', 'DATA_VENDA', 'DATA_DE_VENDA'],
+            'EMPRESA_FATURADORA': ['EMPRESA_FATURADORA', 'EMPRESA', 'FATURADORA'],
+            'PRECO_CUSTO': ['PRECO_CUSTO', 'PRECO_DE_CUSTO', 'CUSTO']
+        }
+        
+        for campo_esperado, aliases in mapeamento.items():
+            for alias in aliases:
+                if alias in fieldnames_normalized:
+                    col_map[campo_esperado] = fieldnames_normalized[alias]
                     break
         
-        # Fallback: usar primeiras 10 colunas na ordem esperada
-        if len(col_map) < 9 and len(df.columns) >= 9:
-            col_map = {
-                'cliente': df.columns[0],
-                'nf': df.columns[1],
-                'produto': df.columns[2],
-                'preco_venda': df.columns[3],
-                'quantidade': df.columns[4],
-                'total': df.columns[5],
-                'lucro': df.columns[6],
-                'data_venda': df.columns[7],
-                'empresa_faturadora': df.columns[8],
-            }
-            if len(df.columns) >= 10:
-                col_map['forma_pagamento'] = df.columns[9]
-        
-        if len(col_map) < 9:
-            return jsonify({'error': 'Arquivo deve ter colunas: cliente, nf, produto, preco_venda, quantidade, total, lucro, data_venda, empresa_faturadora.'}), 400
+        # Verificar se temos as colunas mínimas necessárias
+        colunas_obrigatorias = ['CLIENTE', 'PRODUTO', 'PRECO_VENDA', 'QUANTIDADE', 'DATA', 'EMPRESA_FATURADORA']
+        colunas_faltando = [c for c in colunas_obrigatorias if c not in col_map]
+        if colunas_faltando:
+            return jsonify({
+                'error': f'Colunas obrigatórias faltando: {", ".join(colunas_faltando)}',
+                'colunas_encontradas': list(reader.fieldnames or [])
+            }), 400
         
         conn = get_db_connection()
         cursor = conn.cursor()
         criados = 0
         erros = []
         avisos = []
+        linha_num = 1  # Contador de linhas (1 = cabeçalho, 2+ = dados)
         
-        # Buscar ou criar cliente "DESCONHECIDO"
-        cursor.execute(_adapt_sql('SELECT id FROM clientes WHERE LOWER(nome) = LOWER(?)'), ('DESCONHECIDO',))
-        desconhecido_row = cursor.fetchone()
-        if desconhecido_row:
-            cliente_desconhecido_id = desconhecido_row['id']
-        else:
-            # Criar cliente DESCONHECIDO
-            cliente_desconhecido_id = db_insert_returning_id(
-                conn,
-                '''INSERT INTO clientes (nome, cnpj, cidade, created_by)
-                   VALUES (?, ?, ?, ?)''',
-                ('DESCONHECIDO', '', '', current_user.username if current_user.is_authenticated else None)
-            )
-        
-        for idx, row in df.iterrows():
+        for row in reader:
+            linha_num += 1
             try:
-                # Ler valores
-                cliente_nome = str(row[col_map['cliente']]).strip()
-                nf = str(row[col_map['nf']]).strip()
-                produto_nome = str(row[col_map['produto']]).strip()
-                preco_venda_str = str(row[col_map['preco_venda']]).strip()
-                quantidade_str = str(row[col_map['quantidade']]).strip()
-                total_str = str(row[col_map['total']]).strip()
-                lucro_str = str(row[col_map['lucro']]).strip()
-                data_venda_str = str(row[col_map['data_venda']]).strip()
-                empresa_faturadora = str(row[col_map['empresa_faturadora']]).strip()
-                forma_pagamento = str(row.get(col_map.get('forma_pagamento', ''), '')).strip() if col_map.get('forma_pagamento') else ''
+                # Ler valores do CSV (usar col_map para encontrar a coluna correta)
+                cliente_nome = str(row.get(col_map.get('CLIENTE', ''), '')).strip()
+                nf = str(row.get(col_map.get('NF', ''), '')).strip() or None
+                produto_nome = str(row.get(col_map.get('PRODUTO', ''), '')).strip()
+                preco_venda_str = str(row.get(col_map.get('PRECO_VENDA', ''), '')).strip()
+                quantidade_str = str(row.get(col_map.get('QUANTIDADE', ''), '')).strip()
+                total_str = str(row.get(col_map.get('TOTAL_VENDAS', ''), '')).strip()
+                lucro_str = str(row.get(col_map.get('LUCRO', ''), '')).strip()
+                data_venda_str = str(row.get(col_map.get('DATA', ''), '')).strip()
+                empresa_faturadora = str(row.get(col_map.get('EMPRESA_FATURADORA', ''), '')).strip()
+                preco_custo_str = str(row.get(col_map.get('PRECO_CUSTO', ''), '')).strip()
                 
                 # Validar campos obrigatórios
-                if not cliente_nome or not nf or not produto_nome or not data_venda_str:
-                    erros.append(f'Linha {idx + 2}: Campos obrigatórios vazios')
+                if not cliente_nome or not produto_nome or not data_venda_str:
+                    erros.append(f'Linha {linha_num}: Campos obrigatórios vazios (Cliente, Produto ou Data)')
                     continue
                 
-                # Buscar cliente por nome (case insensitive)
-                cursor.execute(_adapt_sql('SELECT id FROM clientes WHERE LOWER(nome) = LOWER(?)'), (cliente_nome,))
+                # Buscar ou criar cliente por nome
+                cursor.execute(_adapt_sql('SELECT id FROM clientes WHERE LOWER(TRIM(nome)) = LOWER(TRIM(?))'), (cliente_nome,))
                 cliente_row = cursor.fetchone()
+                
                 if cliente_row:
                     cliente_id = cliente_row['id']
                 else:
-                    # Cliente não encontrado, usar DESCONHECIDO
-                    cliente_id = cliente_desconhecido_id
-                    avisos.append(f'Linha {idx + 2}: Cliente "{cliente_nome}" não encontrado, usando "DESCONHECIDO"')
+                    # Criar cliente automaticamente
+                    created_by = current_user.username if current_user.is_authenticated else None
+                    cliente_id = db_insert_returning_id(
+                        conn,
+                        '''INSERT INTO clientes (nome, razao_social, cnpj, cidade, created_by)
+                           VALUES (?, ?, ?, ?, ?)''',
+                        (cliente_nome, cliente_nome, '', '', created_by)
+                    )
+                    avisos.append(f'Linha {linha_num}: Cliente "{cliente_nome}" criado automaticamente')
                 
-                # Buscar produto por nome exato
-                cursor.execute(_adapt_sql('SELECT id, preco_custo FROM produtos WHERE nome = ?'), (produto_nome,))
-                produto_row = cursor.fetchone()
-                if not produto_row:
-                    erros.append(f'Linha {idx + 2}: Produto "{produto_nome}" não encontrado')
-                    continue
-                
-                preco_custo = produto_row.get('preco_custo') or 0
+                # Converter data DD-MM-YYYY para YYYY-MM-DD
+                data_venda_iso = None
+                try:
+                    # Tentar formato DD-MM-YYYY
+                    if '-' in data_venda_str and len(data_venda_str.split('-')) == 3:
+                        partes = data_venda_str.split('-')
+                        if len(partes[0]) == 2:  # DD-MM-YYYY
+                            dia, mes, ano = partes
+                            data_venda_iso = f"{ano}-{mes}-{dia}"
+                        else:  # YYYY-MM-DD
+                            data_venda_iso = data_venda_str
+                    # Tentar formato DD/MM/YYYY
+                    elif '/' in data_venda_str and len(data_venda_str.split('/')) == 3:
+                        partes = data_venda_str.split('/')
+                        if len(partes[0]) == 2:  # DD/MM/YYYY
+                            dia, mes, ano = partes
+                            data_venda_iso = f"{ano}-{mes}-{dia}"
+                        else:  # YYYY/MM/DD
+                            ano, mes, dia = partes
+                            data_venda_iso = f"{ano}-{mes}-{dia}"
+                    else:
+                        # Tentar usar função de parse existente
+                        data_venda_iso = _parse_data_chegada(data_venda_str)
+                except Exception as e:
+                    # Se falhar, usar data de hoje
+                    data_venda_iso = datetime.now().strftime('%Y-%m-%d')
+                    avisos.append(f'Linha {linha_num}: Data inválida ({data_venda_str}), usando data de hoje')
                 
                 # Converter valores numéricos
                 try:
-                    preco_venda = float(preco_venda_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', ''))
+                    preco_venda = float(preco_venda_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', '').replace(' ', ''))
                 except:
-                    erros.append(f'Linha {idx + 2}: Preço de venda inválido ({preco_venda_str})')
+                    erros.append(f'Linha {linha_num}: Preço de venda inválido ({preco_venda_str})')
                     continue
                 
                 try:
                     quantidade = int(float(quantidade_str.replace(',', '.').replace(' ', '')))
                 except:
-                    erros.append(f'Linha {idx + 2}: Quantidade inválida ({quantidade_str})')
+                    erros.append(f'Linha {linha_num}: Quantidade inválida ({quantidade_str})')
                     continue
                 
                 try:
-                    total_venda = float(total_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', ''))
+                    total_venda = float(total_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', '').replace(' ', '')) if total_str else preco_venda * quantidade
                 except:
-                    # Se não conseguir converter, calcular do preço_venda * quantidade
                     total_venda = preco_venda * quantidade
                 
+                # Preço de custo: usar do CSV se disponível, senão buscar do produto ou usar 0
+                preco_custo = 0
+                if preco_custo_str and preco_custo_str.strip():
+                    try:
+                        preco_custo = float(preco_custo_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', '').replace(' ', ''))
+                    except:
+                        pass
+                
+                # Se não veio no CSV, buscar do produto
+                if preco_custo == 0:
+                    cursor.execute(_adapt_sql('SELECT preco_custo FROM produtos WHERE nome = ?'), (produto_nome,))
+                    produto_row = cursor.fetchone()
+                    if produto_row:
+                        preco_custo = produto_row.get('preco_custo') or 0
+                
+                # Lucro: usar do CSV se disponível, senão calcular
                 try:
-                    lucro = float(lucro_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', ''))
+                    lucro = float(lucro_str.replace(',', '.').replace(' ', '').replace('R$', '').replace('$', '').replace(' ', '')) if lucro_str else None
                 except:
-                    # Se não conseguir converter, calcular do total_venda - (preco_custo * quantidade)
+                    lucro = None
+                
+                if lucro is None:
                     lucro = total_venda - (preco_custo * quantidade)
                 
-                # Converter data (DD/MM/YYYY ou YYYY-MM-DD)
-                try:
-                    data_venda_iso = _parse_data_chegada(data_venda_str)
-                except Exception as e:
-                    erros.append(f'Linha {idx + 2}: Data inválida ({data_venda_str}): {str(e)}')
-                    continue
-                
-                # Verificar estoque antes de inserir
-                cursor.execute(_adapt_sql('''
-                    SELECT COALESCE(SUM(quantidade), 0) as total_entrado
-                    FROM produtos
-                    WHERE nome = ?
-                '''), (produto_nome,))
-                total_entrado = cursor.fetchone()['total_entrado'] or 0
-                
-                cursor.execute(_adapt_sql('''
-                    SELECT COALESCE(SUM(quantidade), 0) as total_vendido
-                    FROM vendas
-                    WHERE produto = ?
-                '''), (produto_nome,))
-                total_vendido = cursor.fetchone()['total_vendido'] or 0
-                
-                estoque_disponivel = total_entrado - total_vendido
-                estoque_apos = estoque_disponivel - quantidade
-                
-                if estoque_apos < 0:
-                    avisos.append(f'Linha {idx + 2}: Estoque ficará negativo ({estoque_apos}) para produto "{produto_nome}"')
-                
-                # Inserir venda
+                # Inserir venda diretamente na tabela vendas
                 created_by = current_user.username if current_user.is_authenticated else None
                 venda_id = db_insert_returning_id(
                     conn,
-                    '''INSERT INTO vendas (cliente_id, nf, produto, preco_venda, quantidade,
-                                      total_venda, lucro, data, empresa_faturadora, preco_custo, created_by)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    '''INSERT INTO vendas (cliente_id, nf, produto, preco_venda, quantidade, total_venda, lucro, data, empresa_faturadora, preco_custo, situacao, created_by)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                     (cliente_id, nf, produto_nome, preco_venda, quantidade, total_venda, lucro,
-                     data_venda_iso, empresa_faturadora, preco_custo, created_by)
+                     data_venda_iso, empresa_faturadora, preco_custo, 'CONCLUIDO', created_by)
                 )
                 criados += 1
                 
             except Exception as e:
-                erros.append(f'Linha {idx + 2}: {str(e)}')
+                erros.append(f'Linha {linha_num}: Erro inesperado: {str(e)}')
                 continue
         
         conn.commit()
@@ -1511,13 +1509,13 @@ def importar_vendas():
         
         return jsonify({
             'criados': criados,
-            'total': len(df),
+            'total': linha_num - 1,  # Total de linhas processadas (excluindo cabeçalho)
             'erros': erros,
             'avisos': avisos
         }), 200
         
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'error': f'Erro ao processar arquivo CSV: {str(e)}'}), 500
 
 # ============================================
 # ROTA DE VERIFICAÇÃO DE ESTOQUE

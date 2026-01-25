@@ -583,6 +583,289 @@ function setupImportarProdutos() {
     });
 }
 
+// Variáveis globais para importação de vendas
+let arquivoVendasSelecionado = null;
+let dadosPreviewVendas = null;
+
+/**
+ * Valida se o arquivo CSV contém todas as colunas obrigatórias
+ * @param {File} file - Arquivo CSV
+ * @returns {Promise<{valido: boolean, colunasFaltando: string[], headers: string[]}>}
+ */
+async function validarColunasCSV(file) {
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            try {
+                const text = e.target.result;
+                const linhas = text.split('\n').filter(l => l.trim());
+                if (linhas.length === 0) {
+                    resolve({ valido: false, colunasFaltando: ['Arquivo vazio'], headers: [] });
+                    return;
+                }
+                
+                // Ler primeira linha (cabeçalho)
+                const primeiraLinha = linhas[0];
+                const separador = primeiraLinha.includes(';') ? ';' : ',';
+                const headers = primeiraLinha.split(separador).map(h => h.trim().toUpperCase().replace(/"/g, ''));
+                
+                // Colunas obrigatórias (case-insensitive)
+                const colunasObrigatorias = [
+                    'CLIENTE', 'NF', 'PRODUTO', 'PREÇO VENDA', 'PRECO VENDA', 'PREÇO_VENDA', 'PRECO_VENDA',
+                    'QUANTIDADE', 'TOTAL_VENDAS', 'TOTAL', 'TOTAL VENDA', 'TOTAL_VENDA',
+                    'DATA', 'DATA VENDA', 'DATA_VENDA',
+                    'EMPRESA FATURADORA', 'EMPRESA_FATURADORA', 'EMPRESA', 'FATURADORA',
+                    'PREÇO CUSTO', 'PRECO CUSTO', 'PREÇO_CUSTO', 'PRECO_CUSTO', 'CUSTO'
+                ];
+                
+                // Normalizar colunas obrigatórias para comparação
+                const colunasObrigatoriasNormalizadas = [
+                    'CLIENTE', 'NF', 'PRODUTO', 'PRECO VENDA', 'QUANTIDADE', 'TOTAL', 'DATA', 'EMPRESA FATURADORA', 'PRECO CUSTO'
+                ];
+                
+                // Verificar quais colunas obrigatórias estão presentes
+                const colunasFaltando = [];
+                const colunasEncontradas = {};
+                
+                // Mapear aliases para nomes normalizados
+                const mapeamentoAliases = {
+                    'CLIENTE': ['CLIENTE', 'NOME CLIENTE', 'NOME_CLIENTE'],
+                    'NF': ['NF', 'NOTA FISCAL', 'NOTA_FISCAL', 'NUMERO_NF'],
+                    'PRODUTO': ['PRODUTO', 'NOME PRODUTO', 'NOME_PRODUTO'],
+                    'PRECO VENDA': ['PRECO VENDA', 'PREÇO VENDA', 'PRECO_VENDA', 'PREÇO_VENDA', 'PRECO', 'PREÇO', 'VALOR VENDA'],
+                    'QUANTIDADE': ['QUANTIDADE', 'QTD'],
+                    'TOTAL': ['TOTAL', 'TOTAL_VENDAS', 'TOTAL VENDA', 'TOTAL_VENDA', 'VALOR TOTAL'],
+                    'DATA': ['DATA', 'DATA VENDA', 'DATA_VENDA', 'DATA DE VENDA'],
+                    'EMPRESA FATURADORA': ['EMPRESA FATURADORA', 'EMPRESA_FATURADORA', 'EMPRESA', 'FATURADORA'],
+                    'PRECO CUSTO': ['PRECO CUSTO', 'PREÇO CUSTO', 'PRECO_CUSTO', 'PREÇO_CUSTO', 'CUSTO']
+                };
+                
+                // Verificar cada coluna obrigatória
+                for (const [colunaNormalizada, aliases] of Object.entries(mapeamentoAliases)) {
+                    let encontrada = false;
+                    for (const alias of aliases) {
+                        if (headers.some(h => h === alias || h.includes(alias) || alias.includes(h))) {
+                            encontrada = true;
+                            colunasEncontradas[colunaNormalizada] = true;
+                            break;
+                        }
+                    }
+                    if (!encontrada) {
+                        colunasFaltando.push(colunaNormalizada);
+                    }
+                }
+                
+                resolve({
+                    valido: colunasFaltando.length === 0,
+                    colunasFaltando,
+                    headers: headers
+                });
+            } catch (error) {
+                console.error('Erro ao validar CSV:', error);
+                resolve({ valido: false, colunasFaltando: ['Erro ao ler arquivo: ' + error.message], headers: [] });
+            }
+        };
+        reader.onerror = () => {
+            resolve({ valido: false, colunasFaltando: ['Erro ao ler arquivo'], headers: [] });
+        };
+        reader.readAsText(file, 'UTF-8');
+    });
+}
+
+/**
+ * Parse CSV simples (lê apenas as primeiras linhas para preview)
+ * @param {string} text - Texto do CSV
+ * @param {number} maxRows - Número máximo de linhas para preview (padrão: 5)
+ * @returns {{headers: string[], rows: string[][]}}
+ */
+function parseCSVPreview(text, maxRows = 5) {
+    const linhas = text.split('\n').filter(l => l.trim());
+    if (linhas.length === 0) return { headers: [], rows: [] };
+    
+    const primeiraLinha = linhas[0];
+    const separador = primeiraLinha.includes(';') ? ';' : ',';
+    
+    // Parse simples (não trata aspas complexas, mas funciona para a maioria dos casos)
+    const parseLinha = (linha) => {
+        const resultado = [];
+        let campoAtual = '';
+        let dentroAspas = false;
+        
+        for (let i = 0; i < linha.length; i++) {
+            const char = linha[i];
+            if (char === '"') {
+                dentroAspas = !dentroAspas;
+            } else if (char === separador && !dentroAspas) {
+                resultado.push(campoAtual.trim());
+                campoAtual = '';
+            } else {
+                campoAtual += char;
+            }
+        }
+        resultado.push(campoAtual.trim());
+        return resultado;
+    };
+    
+    const headers = parseLinha(primeiraLinha);
+    const rows = linhas.slice(1, maxRows + 1).map(parseLinha);
+    
+    return { headers, rows, totalLinhas: linhas.length - 1 };
+}
+
+/**
+ * Mostra o modal de preview com os dados do CSV
+ * @param {File} file - Arquivo selecionado
+ * @param {string} csvText - Texto do CSV
+ */
+function mostrarPreviewVendas(file, csvText) {
+    const { headers, rows, totalLinhas } = parseCSVPreview(csvText, 5);
+    
+    // Armazenar dados para envio posterior
+    arquivoVendasSelecionado = file;
+    dadosPreviewVendas = csvText;
+    
+    // Atualizar informações do modal
+    document.getElementById('previewNomeArquivo').textContent = file.name;
+    document.getElementById('previewTotalLinhasNum').textContent = totalLinhas;
+    
+    // Preencher cabeçalho da tabela
+    const thead = document.getElementById('previewHeaderVendas');
+    thead.innerHTML = '<tr>' + headers.map(h => `<th class="px-3 py-2 border border-gray-300 bg-gray-100 font-semibold text-left">${h}</th>`).join('') + '</tr>';
+    
+    // Preencher corpo da tabela
+    const tbody = document.getElementById('previewBodyVendas');
+    if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="' + headers.length + '" class="px-3 py-2 border border-gray-300 text-center text-gray-500">Nenhuma linha de dados encontrada</td></tr>';
+    } else {
+        tbody.innerHTML = rows.map(row => {
+            // Garantir que a linha tenha o mesmo número de colunas do cabeçalho
+            while (row.length < headers.length) row.push('');
+            return '<tr>' + row.slice(0, headers.length).map(cell => 
+                `<td class="px-3 py-2 border border-gray-300">${cell || ''}</td>`
+            ).join('') + '</tr>';
+        }).join('');
+    }
+    
+    // Mostrar modal
+    document.getElementById('modalPreviewImportacaoVendas').classList.remove('hidden');
+    
+    // Resetar progresso
+    document.getElementById('previewProgressoVendas').classList.add('hidden');
+    document.getElementById('btnConfirmarImportacaoVendas').disabled = false;
+    document.getElementById('btnConfirmarImportacaoVendas').innerHTML = '<i class="fas fa-check"></i> Confirmar e Enviar para o Servidor';
+}
+
+/**
+ * Fecha o modal de preview
+ */
+function fecharModalPreviewVendas() {
+    document.getElementById('modalPreviewImportacaoVendas').classList.add('hidden');
+    arquivoVendasSelecionado = null;
+    dadosPreviewVendas = null;
+    const input = document.getElementById('inputImportarVendas');
+    if (input) input.value = '';
+}
+
+/**
+ * Confirma e envia a importação para o servidor com feedback de progresso
+ */
+function confirmarImportacaoVendas() {
+    if (!arquivoVendasSelecionado) {
+        mostrarNotificacao('❌ Nenhum arquivo selecionado', 'error');
+        return;
+    }
+    
+    const btn = document.getElementById('btnConfirmarImportacaoVendas');
+    const progressoDiv = document.getElementById('previewProgressoVendas');
+    const barraProgresso = document.getElementById('previewBarraProgresso');
+    const textoProgresso = document.getElementById('previewTextoProgresso');
+    
+    // Desabilitar botão e mostrar progresso
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Importando...';
+    progressoDiv.classList.remove('hidden');
+    barraProgresso.style.width = '0%';
+    textoProgresso.textContent = '⏳ Importando... (0%)';
+    
+    // Criar FormData
+    const formData = new FormData();
+    formData.append('file', arquivoVendasSelecionado);
+    
+    // Usar XMLHttpRequest para ter controle de progresso
+    const xhr = new XMLHttpRequest();
+    
+    // Simular progresso (já que o servidor não envia eventos de progresso real)
+    let progressoSimulado = 0;
+    const intervaloProgresso = setInterval(() => {
+        if (progressoSimulado < 90) {
+            progressoSimulado += 10;
+            barraProgresso.style.width = progressoSimulado + '%';
+            textoProgresso.textContent = `⏳ Importando... (${progressoSimulado}%)`;
+        }
+    }, 200);
+    
+    xhr.onload = async function() {
+        clearInterval(intervaloProgresso);
+        barraProgresso.style.width = '100%';
+        textoProgresso.textContent = '✅ Concluído!';
+        
+        if (xhr.status === 401) {
+            window.location.href = '/login';
+            return;
+        }
+        
+        try {
+            const data = JSON.parse(xhr.responseText);
+            
+            if (xhr.status >= 200 && xhr.status < 300) {
+                let msg = `✅ ${data.criados || data.itens_criados || 0} venda(s) importada(s) com sucesso.`;
+                if (data.pedidos_criados) {
+                    msg += ` ${data.pedidos_criados} pedido(s) criado(s).`;
+                }
+                if (data.erros && data.erros.length) {
+                    msg += ` ${data.erros.length} linha(s) ignorada(s) por erro.`;
+                    console.warn('Erros na importação:', data.erros);
+                }
+                if (data.avisos && data.avisos.length) {
+                    msg += ` ${data.avisos.length} aviso(s).`;
+                    console.warn('Avisos na importação:', data.avisos);
+                }
+                
+                mostrarNotificacao(msg, 'success');
+                
+                // Fechar modal após 1 segundo
+                setTimeout(() => {
+                    fecharModalPreviewVendas();
+                    carregarVendas();
+                    carregarProdutos();
+                    atualizarDashboard();
+                }, 1000);
+            } else {
+                throw new Error(data.error || xhr.statusText);
+            }
+        } catch (error) {
+            console.error('Erro ao processar resposta:', error);
+            mostrarNotificacao('❌ Erro: ' + (error.message || xhr.statusText), 'error');
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-check"></i> Confirmar e Enviar para o Servidor';
+            progressoDiv.classList.add('hidden');
+        }
+    };
+    
+    xhr.onerror = function() {
+        clearInterval(intervaloProgresso);
+        mostrarNotificacao('❌ Erro de conexão ao importar vendas', 'error');
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-check"></i> Confirmar e Enviar para o Servidor';
+        progressoDiv.classList.add('hidden');
+    };
+    
+    xhr.open('POST', '/api/vendas/importar');
+    xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+    xhr.withCredentials = true;
+    xhr.send(formData);
+}
+
 function setupImportarVendas() {
     const form = document.getElementById('formImportarVendas');
     const input = document.getElementById('inputImportarVendas');
@@ -592,42 +875,44 @@ function setupImportarVendas() {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
         
-        const fd = new FormData(form);
+        // Validar extensão
+        if (!file.name.toLowerCase().endsWith('.csv')) {
+            mostrarNotificacao('❌ Formato inválido. Selecione um arquivo CSV.', 'error');
+            input.value = '';
+            return;
+        }
+        
+        // Validar colunas obrigatórias ANTES de mostrar preview
         try {
-            mostrarNotificacao('⏳ Importando vendas...', 'info');
-            const r = await fetch('/api/vendas/importar', {
-                method: 'POST',
-                credentials: 'same-origin',
-                body: fd
-            });
-            if (r.status === 401) {
-                window.location.href = '/login';
+            const validacao = await validarColunasCSV(file);
+            
+            if (!validacao.valido) {
+                const colunasFaltandoStr = validacao.colunasFaltando.join(', ');
+                const mensagemErro = `❌ Colunas obrigatórias faltando no CSV:\n\n${colunasFaltandoStr}\n\nColunas encontradas: ${validacao.headers.join(', ')}`;
+                
+                // Mostrar erro de validação
+                alert(mensagemErro);
+                mostrarNotificacao('❌ Arquivo CSV inválido. Verifique as colunas obrigatórias.', 'error');
+                
+                input.value = '';
                 return;
             }
-            const data = await r.json().catch(() => ({}));
-            if (!r.ok) {
-                mostrarNotificacao('❌ Erro: ' + (data.error || r.statusText), 'error');
-                form.reset();
-                return;
-            }
-            let msg = `✅ ${data.criados || 0} venda(s) importada(s) com sucesso.`;
-            if (data.erros && data.erros.length) {
-                msg += ` ${data.erros.length} linha(s) com erro.`;
-                console.warn('Erros na importação:', data.erros);
-            }
-            if (data.avisos && data.avisos.length) {
-                msg += ` ${data.avisos.length} aviso(s) (estoque negativo).`;
-                console.warn('Avisos na importação:', data.avisos);
-            }
-            mostrarNotificacao(msg, 'success');
-            form.reset();
-            await carregarVendas();
-            await carregarProdutos();
-            await atualizarDashboard();
-        } catch (e) {
-            console.error('Erro ao importar vendas:', e);
-            mostrarNotificacao('❌ Erro ao importar: ' + (e.message || 'Falha na requisição.'), 'error');
-            form.reset();
+            
+            // Se validação passou, ler arquivo e mostrar preview
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                mostrarPreviewVendas(file, e.target.result);
+            };
+            reader.onerror = () => {
+                mostrarNotificacao('❌ Erro ao ler arquivo CSV', 'error');
+                input.value = '';
+            };
+            reader.readAsText(file, 'UTF-8');
+            
+        } catch (error) {
+            console.error('Erro ao validar CSV:', error);
+            mostrarNotificacao('❌ Erro ao validar arquivo: ' + error.message, 'error');
+            input.value = '';
         }
     });
 }
